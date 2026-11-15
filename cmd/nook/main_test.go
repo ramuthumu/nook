@@ -1,0 +1,239 @@
+package main
+
+import (
+	"bytes"
+
+	"encoding/json"
+	"io"
+	"os"
+
+	"slices"
+
+	"testing"
+	"time"
+)
+
+type fakeRunner struct {
+	runCalls    [][]string
+	outputCalls [][]string
+	outputFn    func(args []string) ([]byte, error)
+	runFn       func(args []string) error
+}
+
+func (f *fakeRunner) Run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	f.runCalls = append(f.runCalls, slices.Clone(args))
+	if f.runFn != nil {
+		return f.runFn(args)
+	}
+	return nil
+}
+
+func (f *fakeRunner) Output(args []string) ([]byte, error) {
+	f.outputCalls = append(f.outputCalls, slices.Clone(args))
+	if f.outputFn != nil {
+		return f.outputFn(args)
+	}
+	return nil, nil
+}
+
+func validInspectJSON(overrides map[string]any, state string) []byte {
+	cfg := map[string]any{
+		"labels": map[string]any{"dev.nook.managed": "true"},
+		"mounts": []any{},
+		"ssh":    false,
+	}
+	for k, v := range overrides {
+		cfg[k] = v
+	}
+	doc := []map[string]any{
+		{
+			"configuration": cfg,
+			"status":        map[string]any{"state": state},
+		},
+	}
+	b, _ := json.Marshal(doc)
+	return b
+}
+
+func newTestApp(runner *fakeRunner) (*App, *bytes.Buffer, *bytes.Buffer) {
+	var out, errBuf bytes.Buffer
+	app := &App{
+		Runner:   runner,
+		RootDir:  "/tmp/agent-box",
+		StateDir: os.TempDir() + "/nook-unit-unused",
+		Stdin:    bytes.NewReader(nil),
+		Stdout:   &out,
+		Stderr:   &errBuf,
+		IsTTY:    func() bool { return false },
+		Sleep:    func(time.Duration) {},
+	}
+	return app, &out, &errBuf
+}
+
+func TestNetworkModeMapping(t *testing.T) {
+	cases := []struct {
+		choice string
+		stored string
+	}{
+		{"lan", "lan-only"},
+		{"lan+", "lan"},
+		{"lanplus", "lan"},
+		{"internet", "blocked"},
+		{"lan-only", "lan-only"},
+	}
+	for _, tc := range cases {
+		runner := &fakeRunner{
+			outputFn: func(args []string) ([]byte, error) {
+				if len(args) >= 2 && args[0] == "inspect" {
+					return validInspectJSON(nil, "running"), nil
+				}
+				return nil, nil
+			},
+		}
+		app, _, _ := newTestApp(runner)
+		if err := app.RunCLI([]string{"network", tc.choice}); err != nil {
+			t.Fatalf("choice %s failed: %v", tc.choice, err)
+		}
+		if len(runner.runCalls) != 1 {
+			t.Fatalf("expected 1 run call, got %d", len(runner.runCalls))
+		}
+		call := runner.runCalls[0]
+		if call[len(call)-1] != tc.stored {
+			t.Fatalf("choice %s: expected stored %s, got %v", tc.choice, tc.stored, call)
+		}
+		if !slices.Contains(call, "0:0") {
+			t.Fatalf("expected root user 0:0 in %v", call)
+		}
+	}
+}
+
+func TestNetworkHelpDoesNotStartVM(t *testing.T) {
+	runner := &fakeRunner{}
+	app, out, _ := newTestApp(runner)
+	if err := app.RunCLI([]string{"network", "help"}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(runner.outputCalls) != 0 || len(runner.runCalls) != 0 {
+		t.Fatalf("expected no container calls for network help, got output=%v run=%v", runner.outputCalls, runner.runCalls)
+	}
+	if !bytes.Contains(out.Bytes(), []byte("lan+")) {
+		t.Fatalf("expected help output to mention lan+, got %s", out.String())
+	}
+}
+
+func TestRefusesUnexpectedHostSharing(t *testing.T) {
+	badConfigs := []map[string]any{
+		{"mounts": []any{map[string]any{"source": "/Users/user"}}},
+		{"ssh": true},
+		{"publishedSockets": []any{map[string]any{"source": "docker.sock"}}},
+		{"labels": map[string]any{}},
+	}
+	for _, change := range badConfigs {
+		runner := &fakeRunner{
+			outputFn: func(args []string) ([]byte, error) {
+				return validInspectJSON(change, "running"), nil
+			},
+		}
+		app, _, _ := newTestApp(runner)
+		if _, err := app.Inspect(); err == nil {
+			t.Fatalf("expected Inspect to reject config %v", change)
+		}
+	}
+}
+
+func TestRunningMachineDoesNotRestart(t *testing.T) {
+	runner := &fakeRunner{
+		outputFn: func(args []string) ([]byte, error) {
+			if args[0] == "inspect" {
+				return validInspectJSON(nil, "running"), nil
+			}
+			return nil, nil
+		},
+	}
+	app, _, _ := newTestApp(runner)
+	if err := app.Ensure(); err != nil {
+		t.Fatalf("Ensure failed: %v", err)
+	}
+	if len(runner.runCalls) != 0 {
+		t.Fatalf("expected running VM not to call start, got %v", runner.runCalls)
+	}
+}
+
+func TestAgentCommandsRunUnprivilegedWithoutShellInterpolation(t *testing.T) {
+	runner := &fakeRunner{}
+	app, _, _ := newTestApp(runner)
+	_, err := app.Execute([]string{"codex", "$(touch /tmp/nope)"}, "/home/node/repos", false, true)
+	if err != nil {
+		t.Fatalf("Execute failed: %v", err)
+	}
+	if len(runner.outputCalls) != 1 {
+		t.Fatalf("expected 1 output call, got %d", len(runner.outputCalls))
+	}
+	cmd := runner.outputCalls[0]
+	userIdx := slices.Index(cmd, "--user")
+	if userIdx == -1 || cmd[userIdx+1] != "1000:1000" {
+		t.Fatalf("expected --user 1000:1000 in %v", cmd)
+	}
+	wantTail := []string{"setpriv", "--no-new-privs", "codex", "$(touch /tmp/nope)"}
+	if !slices.Equal(cmd[len(cmd)-4:], wantTail) {
+		t.Fatalf("expected tail %v, got %v", wantTail, cmd[len(cmd)-4:])
+	}
+}
+
+func TestValidateGuestRepoPath(t *testing.T) {
+	if err := ValidateGuestRepoPath("/home/node/repos/my-app"); err != nil {
+		t.Fatalf("expected valid path, got %v", err)
+	}
+	for _, invalid := range []string{"/home/node", "/home/node/repos/../secret", "/home/node/repos/a:b", "/etc/passwd"} {
+		if err := ValidateGuestRepoPath(invalid); err == nil {
+			t.Fatalf("expected invalid path %s to fail", invalid)
+		}
+	}
+}
+
+func TestStripRefreshTokens(t *testing.T) {
+	codexRaw := []byte(`{"auth_mode":"chatgpt","tokens":{"access_token":"acc-123","refresh_token":"rt-secret-999","account_id":"acct-1"}}`)
+	strippedCodex, hadRefresh, err := StripCodexRefreshToken(codexRaw)
+	if err != nil || !hadRefresh {
+		t.Fatalf("StripCodexRefreshToken failed: hadRefresh=%v err=%v", hadRefresh, err)
+	}
+	if bytes.Contains(strippedCodex, []byte("rt-secret-999")) {
+		t.Fatalf("expected refresh_token to be stripped, got %s", string(strippedCodex))
+	}
+	if !bytes.Contains(strippedCodex, []byte("acc-123")) {
+		t.Fatalf("expected access_token to be preserved, got %s", string(strippedCodex))
+	}
+
+	agyRaw := []byte(`{"token":{"access_token":"ya29.test","refresh_token":"1//0g-secret","token_type":"Bearer"}}`)
+	strippedAgy, hadAgyRefresh, err := StripAgyRefreshToken(agyRaw)
+	if err != nil || !hadAgyRefresh {
+		t.Fatalf("StripAgyRefreshToken failed: hadRefresh=%v err=%v", hadAgyRefresh, err)
+	}
+	if bytes.Contains(strippedAgy, []byte("1//0g-secret")) {
+		t.Fatalf("expected agy refresh_token to be stripped, got %s", string(strippedAgy))
+	}
+	if !bytes.Contains(strippedAgy, []byte("ya29.test")) {
+		t.Fatalf("expected agy access_token to be preserved, got %s", string(strippedAgy))
+	}
+}
+
+func TestAgentGroupCompartmentation(t *testing.T) {
+	app, _, _ := newTestApp(&fakeRunner{})
+	codexArgs := app.BuildExecArgsWithOptions([]string{"codex"}, "/home/node/repos", false, false, codexAuthGID, nil)
+	userIdx := slices.Index(codexArgs, "--user")
+	if userIdx == -1 || codexArgs[userIdx+1] != "1000:1001" {
+		t.Fatalf("expected codex to run as 1000:1001, got %v", codexArgs)
+	}
+
+	agyArgs := app.BuildExecArgsWithOptions([]string{"agy"}, "/home/node/repos", false, false, agyAuthGID, nil)
+	userIdx = slices.Index(agyArgs, "--user")
+	if userIdx == -1 || agyArgs[userIdx+1] != "1000:1002" {
+		t.Fatalf("expected agy to run as 1000:1002, got %v", agyArgs)
+	}
+
+	shellArgs := app.BuildExecArgsWithOptions([]string{"bash"}, "/home/node/repos", false, false, "", nil)
+	userIdx = slices.Index(shellArgs, "--user")
+	if userIdx == -1 || shellArgs[userIdx+1] != "1000:1000" {
+		t.Fatalf("expected shell to run as 1000:1000, got %v", shellArgs)
+	}
+}

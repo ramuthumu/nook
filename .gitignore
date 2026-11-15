@@ -1,0 +1,11 @@
+.state/
+__pycache__/
+*.pyc
+logs/
+
+dist/
+macos/NookApp/.build/
+bin/nook
+
+.idea/
+.DS_Store

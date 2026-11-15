@@ -1,0 +1,659 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+	"unsafe"
+)
+
+const (
+	containerName = "nook"
+	imageName     = "nook:local"
+	defaultDir    = "/home/node/repos"
+)
+
+type Runner interface {
+	Run(args []string, stdin io.Reader, stdout, stderr io.Writer) error
+	Output(args []string) ([]byte, error)
+}
+
+type ContainerRunner struct{}
+
+type winsize struct {
+	Row    uint16
+	Col    uint16
+	Xpixel uint16
+	Ypixel uint16
+}
+
+func getTTYDimensions() (int, int) {
+	for _, f := range []*os.File{os.Stdin, os.Stdout, os.Stderr} {
+		var ws winsize
+		_, _, err := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), uintptr(syscall.TIOCGWINSZ), uintptr(unsafe.Pointer(&ws)))
+		if err == 0 && ws.Row > 0 && ws.Col > 0 {
+			return int(ws.Row), int(ws.Col)
+		}
+	}
+	return 24, 80
+}
+
+func disableHostONLCR() func() {
+	for _, f := range []*os.File{os.Stdin, os.Stdout, os.Stderr} {
+		var termios syscall.Termios
+		_, _, err := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), uintptr(syscall.TIOCGETA), uintptr(unsafe.Pointer(&termios)))
+		if err == 0 {
+			orig := termios
+			// On Darwin, ONLCR is bit 1 (0x2) in Oflag.
+			if (termios.Oflag & 0x2) != 0 {
+				termios.Oflag &= ^uint64(0x2)
+				_, _, setErr := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), uintptr(syscall.TIOCSETA), uintptr(unsafe.Pointer(&termios)))
+				if setErr == 0 {
+					return func() {
+						_, _, _ = syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), uintptr(syscall.TIOCSETA), uintptr(unsafe.Pointer(&orig)))
+					}
+				}
+			}
+		}
+	}
+	return func() {}
+}
+
+func (ContainerRunner) Run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	cmd := exec.Command(containerExecutable(), args...)
+	cmd.Stdin = stdin
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	if slices.Contains(args, "--tty") {
+		cleanup := disableHostONLCR()
+		defer cleanup()
+	}
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGWINCH)
+	defer signal.Stop(sigCh)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() {
+		for range sigCh {
+			if cmd.Process != nil {
+				_ = cmd.Process.Signal(syscall.SIGWINCH)
+			}
+		}
+	}()
+	return cmd.Wait()
+}
+
+func (ContainerRunner) Output(args []string) ([]byte, error) {
+	cmd := exec.Command(containerExecutable(), args...)
+	var out bytes.Buffer
+	var errBuf bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errBuf
+	if err := cmd.Run(); err != nil {
+		return out.Bytes(), fmt.Errorf("%w: %s", err, strings.TrimSpace(errBuf.String()))
+	}
+	return out.Bytes(), nil
+}
+
+type App struct {
+	OAuthClient *http.Client
+	Runner      Runner
+	RootDir     string
+	VaultDir    string
+	StateDir    string
+	Keys        CredentialStore
+	Stdin       io.Reader
+	Stdout      io.Writer
+	Stderr      io.Writer
+	IsTTY       func() bool
+	Sleep       func(time.Duration)
+}
+
+func NewApp() *App {
+	exe, err := os.Executable()
+	root := "."
+	if err == nil {
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = resolved
+		}
+		root = filepath.Dir(filepath.Dir(exe))
+		if filepath.Base(filepath.Dir(exe)) == "MacOS" {
+			root = filepath.Join(root, "Resources")
+		}
+	}
+	return &App{
+		Runner:  ContainerRunner{},
+		RootDir: root,
+		Stdin:   os.Stdin,
+		Stdout:  os.Stdout,
+		Stderr:  os.Stderr,
+		IsTTY: func() bool {
+			inInfo, err1 := os.Stdin.Stat()
+			outInfo, err2 := os.Stdout.Stat()
+			if err1 != nil || err2 != nil {
+				return false
+			}
+			return (inInfo.Mode()&os.ModeCharDevice) != 0 && (outInfo.Mode()&os.ModeCharDevice) != 0
+		},
+		Sleep: time.Sleep,
+	}
+}
+
+func (a *App) Inspect() (map[string]any, error) {
+	raw, err := a.Runner.Output([]string{"inspect", containerName})
+	if err != nil {
+		return nil, errors.New("Nook does not exist yet. Run `nook create`.")
+	}
+	var items []map[string]any
+	if err := json.Unmarshal(raw, &items); err != nil || len(items) == 0 {
+		return nil, errors.New("Nook does not exist yet. Run `nook create`.")
+	}
+	data := items[0]
+	cfg, _ := data["configuration"].(map[string]any)
+	labels, _ := cfg["labels"].(map[string]any)
+	if labels["dev.nook.managed"] != "true" {
+		return nil, errors.New("The container named nook was not created by this launcher")
+	}
+	if hasItems(cfg["mounts"]) || isTruthy(cfg["ssh"]) || hasItems(cfg["publishedSockets"]) {
+		return nil, errors.New("Unexpected host sharing in Nook configuration; refusing to launch agents")
+	}
+	return data, nil
+}
+
+func hasItems(v any) bool {
+	if v == nil {
+		return false
+	}
+	if s, ok := v.([]any); ok {
+		return len(s) > 0
+	}
+	if m, ok := v.(map[string]any); ok {
+		return len(m) > 0
+	}
+	return true
+}
+
+func isTruthy(v any) bool {
+	if v == nil {
+		return false
+	}
+	if b, ok := v.(bool); ok {
+		return b
+	}
+	return hasItems(v)
+}
+
+func (a *App) Ensure() error {
+	data, err := a.Inspect()
+	if err != nil {
+		return err
+	}
+	status, _ := data["status"].(map[string]any)
+	if status["state"] != "running" {
+		if err := a.Runner.Run([]string{"start", containerName}, nil, io.Discard, a.Stderr); err != nil {
+			return err
+		}
+	}
+	for range 30 {
+		if _, err := a.Runner.Output([]string{"exec", containerName, "test", "-f", "/run/agent-vm-ready"}); err == nil {
+			return nil
+		}
+		a.Sleep(200 * time.Millisecond)
+	}
+	return errors.New("Nook did not become ready. Check `container logs nook`.")
+}
+
+func (a *App) BuildExecArgs(command []string, directory string, root bool, capture bool) []string {
+	return a.BuildExecArgsWithOptions(command, directory, root, capture, "", nil)
+}
+
+func (a *App) BuildExecArgsWithOptions(command []string, directory string, root bool, capture bool, groupID string, extraEnv []string) []string {
+	user := "1000:1000"
+	if groupID != "" && !root {
+		user = "1000:" + groupID
+	}
+	home := "HOME=/home/node"
+	if root {
+		user = "0:0"
+		home = "HOME=/root"
+	}
+	term := os.Getenv("TERM")
+	if term == "" || term == "dumb" {
+		if os.Getenv("TERM_PROGRAM") == "ghostty" {
+			term = "xterm-ghostty"
+		} else {
+			term = "xterm-256color"
+		}
+	}
+	args := []string{
+		"exec", "--user", user, "--workdir", directory,
+		"--env", home,
+		"--env", "LANG=C.UTF-8",
+		"--env", "LC_ALL=C.UTF-8",
+		"--env", "TERM=" + term,
+		"--env", "COLORTERM=truecolor",
+	}
+	for _, envKey := range []string{"TERM_PROGRAM", "TERM_PROGRAM_VERSION", "GHOSTTY_RESOURCES_DIR"} {
+		if val := os.Getenv(envKey); val != "" {
+			args = append(args, "--env", fmt.Sprintf("%s=%s", envKey, val))
+		}
+	}
+	for _, kv := range extraEnv {
+		args = append(args, "--env", kv)
+	}
+	if !capture {
+		args = append(args, "--interactive")
+		if a.IsTTY != nil && a.IsTTY() {
+			args = append(args, "--tty")
+			rows, cols := getTTYDimensions()
+			args = append(args, "--env", fmt.Sprintf("LINES=%d", rows))
+			args = append(args, "--env", fmt.Sprintf("COLUMNS=%d", cols))
+		}
+	}
+	args = append(args, containerName)
+	if !root {
+		args = append(args, "setpriv", "--no-new-privs")
+	}
+	if !capture && a.IsTTY != nil && a.IsTTY() {
+		args = append(args, "/usr/local/bin/nook-runner")
+	}
+	args = append(args, command...)
+	return args
+}
+
+func (a *App) Execute(command []string, directory string, root bool, capture bool) (string, error) {
+	return a.ExecuteWithOptions(command, directory, root, capture, "", nil)
+}
+
+func (a *App) ExecuteWithOptions(command []string, directory string, root bool, capture bool, groupID string, extraEnv []string) (string, error) {
+	if directory == "" {
+		directory = defaultDir
+	}
+	args := a.BuildExecArgsWithOptions(command, directory, root, capture, groupID, extraEnv)
+	if capture {
+		out, err := a.Runner.Output(args)
+		return string(out), err
+	}
+	err := a.Runner.Run(args, a.Stdin, a.Stdout, a.Stderr)
+	return "", err
+}
+
+func DisplayNetworkMode(stored string) string {
+	switch strings.TrimSpace(stored) {
+	case "blocked":
+		return "internet"
+	case "lan-only":
+		return "lan"
+	case "lan":
+		return "lan+"
+	default:
+		return strings.TrimSpace(stored)
+	}
+}
+
+func StoredNetworkMode(choice string) (string, bool) {
+	modes := map[string]string{
+		"lan":      "lan-only",
+		"lan+":     "lan",
+		"lanplus":  "lan",
+		"internet": "blocked",
+		"lan-only": "lan-only",
+	}
+	mode, ok := modes[choice]
+	return mode, ok
+}
+
+func ValidateGuestRepoPath(guest string) error {
+	if !strings.HasPrefix(guest, "/home/node/repos/") || strings.Contains(guest, ":") {
+		return errors.New("VM transfer path must be under /home/node/repos/")
+	}
+	for _, part := range strings.Split(guest, "/") {
+		if part == ".." {
+			return errors.New("VM transfer path must be under /home/node/repos/")
+		}
+	}
+	return nil
+}
+
+type StatusSummary struct {
+	State   string   `json:"state"`
+	Network string   `json:"network"`
+	Repos   []string `json:"repos"`
+}
+
+func (a *App) Summary() StatusSummary {
+	data, err := a.Inspect()
+	if err != nil {
+		return StatusSummary{State: "missing", Network: "lan", Repos: []string{}}
+	}
+	status, _ := data["status"].(map[string]any)
+	state, _ := status["state"].(string)
+	if state == "" {
+		state = "stopped"
+	}
+	summary := StatusSummary{State: state, Network: "lan", Repos: []string{}}
+	if state == "running" {
+		out, err := a.Execute([]string{"sh", "-c", `if [ -f /etc/nook-network ]; then cat /etc/nook-network; else printf "%s\n" "$AGENT_VM_LAN"; fi`}, defaultDir, false, true)
+		if err == nil {
+			summary.Network = DisplayNetworkMode(out)
+		}
+		repoOut, err := a.Execute([]string{"sh", "-c", `find /home/node/repos -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null | sort`}, defaultDir, false, true)
+		if err == nil {
+			for _, line := range strings.Split(strings.TrimSpace(repoOut), "\n") {
+				if line != "" {
+					summary.Repos = append(summary.Repos, line)
+				}
+			}
+		}
+	}
+	return summary
+}
+
+func (a *App) RunCLI(argv []string) (result error) {
+	dir := defaultDir
+	rest := argv
+	for len(rest) > 0 && strings.HasPrefix(rest[0], "-") {
+		switch {
+		case rest[0] == "--dir":
+			if len(rest) < 2 {
+				return errors.New("Usage: nook [--dir PATH] COMMAND [ARGS...]")
+			}
+			dir = rest[1]
+			rest = rest[2:]
+		case strings.HasPrefix(rest[0], "--dir="):
+			dir = strings.TrimPrefix(rest[0], "--dir=")
+			rest = rest[1:]
+		case rest[0] == "-h" || rest[0] == "--help":
+			fmt.Fprintln(a.Stdout, "Usage: nook [--dir PATH] {build,create,start,shell,codex,agy,login,service,doctor,run,admin,network,status,stop,import,export} ...")
+			return nil
+		default:
+			return fmt.Errorf("unknown flag: %s", rest[0])
+		}
+	}
+	if len(rest) == 0 {
+		return errors.New("Usage: nook [--dir PATH] {build,create,start,shell,codex,agy,login,service,doctor,run,admin,network,status,stop,import,export} ...")
+	}
+	cmd := rest[0]
+	args := rest[1:]
+	validCmds := []string{"build", "create", "start", "app", "shell", "codex", "agy", "login", "secret", "run", "admin", "network", "status", "stop", "import", "export", "service", "gateway", "doctor"}
+	if !slices.Contains(validCmds, cmd) {
+		return fmt.Errorf("unknown command: %s", cmd)
+	}
+
+	switch cmd {
+	case "service":
+		return a.serviceCLI(args)
+	case "gateway":
+		if len(args) != 1 {
+			return errors.New("Usage: nook gateway serve|stop")
+		}
+		if args[0] == "serve" {
+			return a.serveGateway()
+		}
+		if args[0] == "stop" {
+			return a.stopGateway()
+		}
+		return errors.New("Usage: nook gateway serve|stop")
+	case "doctor":
+		return a.doctor()
+	case "secret":
+		return errors.New("nook secret was retired; use `nook service add NAME URL --key-stdin`; legacy secrets.json files are not modified")
+
+	case "app":
+		if filepath.Base(a.RootDir) == "Resources" && filepath.Base(filepath.Dir(a.RootDir)) == "Contents" {
+			return exec.Command("open", filepath.Dir(filepath.Dir(a.RootDir))).Run()
+		}
+		appBundle := filepath.Join(a.RootDir, "dist", "Nook.app")
+		if _, err := os.Stat(appBundle); err == nil {
+			openCmd := exec.Command("open", appBundle)
+			return openCmd.Run()
+		}
+		binPath := filepath.Join(a.RootDir, "macos", "NookApp", ".build", "release", "NookApp")
+		openCmd := exec.Command(binPath)
+		return openCmd.Start()
+
+	case "build":
+		baseArgs := append([]string{"build", "--arch", "arm64", "--tag", "agent-box:local"}, args...)
+		baseArgs = append(baseArgs, a.RootDir)
+		if err := a.Runner.Run(baseArgs, a.Stdin, a.Stdout, a.Stderr); err != nil {
+			return err
+		}
+		buildArgs := append([]string{"build", "--arch", "arm64", "--cpus", "4", "--memory", "4G", "--tag", imageName}, args...)
+		buildArgs = append(buildArgs, filepath.Join(a.RootDir, "vm"))
+		return a.Runner.Run(buildArgs, a.Stdin, a.Stdout, a.Stderr)
+
+	case "create":
+		if len(args) > 0 {
+			return errors.New("Usage: nook create (4 CPUs, 6 GB RAM, LAN-only networking)")
+		}
+		if _, err := a.Runner.Output([]string{"inspect", containerName}); err == nil {
+			return errors.New("Nook already exists; use `nook shell`. It will not be replaced.")
+		}
+		runArgs := []string{
+			"run", "--detach", "--name", containerName, "--arch", "arm64", "--cpus", "4", "--memory", "6G",
+			"--label", "dev.nook.managed=true", "--cap-add", "NET_ADMIN", "--env", "AGENT_VM_LAN=lan-only", imageName,
+		}
+		if err := a.Runner.Run(runArgs, a.Stdin, a.Stdout, a.Stderr); err != nil {
+			return err
+		}
+		if err := a.Ensure(); err != nil {
+			return err
+		}
+		fmt.Fprintln(a.Stdout, "Nook is ready. Use `nook shell`, then clone repositories into ~/repos.")
+		return nil
+
+	case "status":
+		if len(args) == 1 && args[0] == "--summary" {
+			enc, err := json.Marshal(a.Summary())
+			if err != nil {
+				return err
+			}
+			fmt.Fprintln(a.Stdout, string(enc))
+			return nil
+		}
+		data, err := a.Inspect()
+		if err != nil {
+			return err
+		}
+		enc, err := json.MarshalIndent(data, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(a.Stdout, string(enc))
+		return nil
+
+	case "start":
+		return a.Ensure()
+
+	case "stop":
+		if err := a.stopGateway(); err != nil {
+			return err
+		}
+		return a.Runner.Run([]string{"stop", containerName}, a.Stdin, a.Stdout, a.Stderr)
+
+	case "network":
+		if len(args) == 1 && (args[0] == "help" || args[0] == "--help") {
+			fmt.Fprintln(a.Stdout, "lan       Private LAN + local DNS; public internet blocked\nlan+      LAN + internet (alias: lanplus)\ninternet  Internet; private-network destinations blocked\n\nRun `nook network` to show the active mode.")
+			return nil
+		}
+		if err := a.Ensure(); err != nil {
+			return err
+		}
+		if len(args) == 0 {
+			out, err := a.Execute([]string{"sh", "-c", `if [ -f /etc/nook-network ]; then cat /etc/nook-network; else printf "%s\n" "$AGENT_VM_LAN"; fi`}, defaultDir, false, true)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintln(a.Stdout, DisplayNetworkMode(out))
+			return nil
+		}
+		if len(args) != 1 {
+			return errors.New("Usage: nook network [lan|lan+|lanplus|internet|help]")
+		}
+		mode, ok := StoredNetworkMode(args[0])
+		if !ok {
+			return errors.New("Usage: nook network [lan|lan+|lanplus|internet|help]")
+		}
+		unlock, err := a.lockState()
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		if err := a.stopGateway(); err != nil {
+			return err
+		}
+		_, err = a.Execute([]string{"sh", "-c", `printf "%s\n" "$1" > /etc/nook-network; /usr/local/sbin/agent-vm-boot --firewall-only`, "nook", mode}, defaultDir, true, false)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(a.Stdout, "Network policy: %s\n", args[0])
+		return nil
+
+	case "import", "export":
+		if err := a.Ensure(); err != nil {
+			return err
+		}
+		if len(args) != 2 {
+			return fmt.Errorf("Usage: nook %s SOURCE DESTINATION (one path is on your Mac; the other is inside Nook)", cmd)
+		}
+		rawHost := args[0]
+		guest := args[1]
+		if cmd == "export" {
+			guest = args[0]
+			rawHost = args[1]
+		}
+		if strings.HasPrefix(rawHost, "~/") {
+			if home, err := os.UserHomeDir(); err == nil {
+				rawHost = filepath.Join(home, rawHost[2:])
+			}
+		}
+		hostPath, err := filepath.Abs(rawHost)
+		if err != nil {
+			return err
+		}
+		if err := ValidateGuestRepoPath(guest); err != nil {
+			return err
+		}
+		if cmd == "import" {
+			if _, err := os.Stat(hostPath); err != nil {
+				return fmt.Errorf("Source does not exist: %s", hostPath)
+			}
+			if _, err := a.Execute([]string{"test", "!", "-e", guest}, defaultDir, false, false); err != nil {
+				return err
+			}
+			if err := a.Runner.Run([]string{"copy", hostPath, fmt.Sprintf("%s:%s", containerName, guest)}, a.Stdin, a.Stdout, a.Stderr); err != nil {
+				return err
+			}
+			_, err := a.Execute([]string{"chown", "-R", "1000:1000", guest}, defaultDir, true, false)
+			return err
+		}
+		if _, err := os.Stat(hostPath); err == nil {
+			return errors.New("Export destination already exists; choose a new directory")
+		}
+		return a.Runner.Run([]string{"copy", fmt.Sprintf("%s:%s", containerName, guest), hostPath}, a.Stdin, a.Stdout, a.Stderr)
+
+	default:
+		if err := a.Ensure(); err != nil {
+			return err
+		}
+		var command []string
+		groupID := ""
+		switch cmd {
+		case "login":
+			if len(args) == 1 && args[0] == "sync" {
+				if err := a.SyncAgentCredentials(); err != nil {
+					return err
+				}
+				fmt.Fprintln(a.Stdout, "Agent credentials synced to isolated VM RAM (/run/nook-secrets) with refresh tokens stripped.")
+				return nil
+			}
+			if len(args) != 1 || (args[0] != "codex" && args[0] != "agy") {
+				return errors.New("Usage: nook login codex|agy|sync")
+			}
+			unlock, err := lockDirectory(a.vaultDir())
+			if err != nil {
+				return err
+			}
+			defer unlock()
+			if err := a.migrateLegacyCredentials(); err != nil {
+				return err
+			}
+			if err := a.PrepareInteractiveLogin(args[0]); err != nil {
+				return err
+			}
+			defer func() { result = errors.Join(result, a.EvacuateInteractiveLogin(args[0])) }()
+			if args[0] == "codex" {
+				command = []string{"codex", "login", "--device-auth"}
+			} else {
+				command = []string{"agy"}
+			}
+		case "shell":
+			command = append([]string{"bash"}, args...)
+		case "run", "admin":
+			if cmd == "admin" {
+				unlock, err := a.lockState()
+				if err != nil {
+					return err
+				}
+				defer unlock()
+				if err := a.stopGateway(); err != nil {
+					return err
+				}
+			}
+			if len(args) == 0 {
+				return fmt.Errorf("Usage: nook %s COMMAND [ARGS...]", cmd)
+			}
+			command = args
+		case "codex":
+			if err := a.SyncAgentCredentials(); err != nil {
+				return err
+			}
+			groupID = codexAuthGID
+			command = append([]string{cmd}, args...)
+		case "agy":
+			if err := a.SyncAgentCredentials(); err != nil {
+				return err
+			}
+			groupID = agyAuthGID
+			command = append([]string{cmd}, args...)
+		default:
+			command = append([]string{cmd}, args...)
+		}
+
+		var extraEnv []string
+		var err error
+		if cmd != "admin" {
+			extraEnv, err = a.serviceEnvironment()
+		}
+		if err != nil {
+			return err
+		}
+
+		_, err = a.ExecuteWithOptions(command, dir, cmd == "admin", false, groupID, extraEnv)
+		return err
+	}
+}
+
+func main() {
+	app := NewApp()
+	if err := app.RunCLI(os.Args[1:]); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			os.Exit(exitErr.ExitCode())
+		}
+		fmt.Fprintf(os.Stderr, "nook: %v\n", err)
+		os.Exit(1)
+	}
+}
