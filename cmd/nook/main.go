@@ -666,7 +666,7 @@ func (a *App) updateCLI(args []string) error {
 	const (
 		updateCodex = `npm install --global --ignore-scripts @openai/codex@latest && codex --version`
 		updateAgy   = `curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/install-agy.sh && bash /tmp/install-agy.sh --dir "$HOME/.local/bin" && rm -f /tmp/install-agy.sh && agy --version`
-		updatePi    = `npm install --global --ignore-scripts @earendil-works/pi-coding-agent@latest && pi --version`
+		updatePi    = `npm uninstall --global @mariozechner/pi-coding-agent >/dev/null 2>&1 || true; npm install --global --ignore-scripts @earendil-works/pi-coding-agent@latest && pi --version`
 	)
 
 	var script string
