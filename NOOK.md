@@ -28,6 +28,8 @@ nook network internet      # internet; private destinations blocked
 
 The service gateway enforces these modes too. OpenRouter is unavailable in strict LAN mode. Ollama on a private LAN address is available. The gateway always rejects the Mac VM bridge (`192.168.64.1`), host loopback, link-local metadata addresses, multicast, and unspecified destinations. It checks DNS results and connects directly to the checked address.
 
+That rule covers gateway requests only. In `lan` and `lan+` modes the guest firewall allows direct connections to private addresses, including the Mac bridge and your Mac's own LAN address. Any Mac service listening on all interfaces is therefore reachable from the VM. To keep Mac services out of reach, bind them to `127.0.0.1` or use `internet` mode.
+
 Changing network mode stops active gateway requests before changing VM firewall rules. Launch another `nook shell`, `nook run`, or agent session to restart the gateway afterward. Existing sessions retain the same gateway URL and token. Direct guest connections are governed by the guest firewall.
 
 LAN mode allows private-address destinations, not only devices you own. An allowed LAN service could itself relay traffic to the internet. The gateway restricts requests to configured model operations; this does not prevent a configured model service from accessing other systems on its own.
@@ -75,6 +77,8 @@ nook login keep-refresh on|off
 ```
 
 These are a separate compatibility path. Refresh tokens are stored in a Mac file vault; access tokens are staged inside the VM and can be read by the corresponding agent. They do **not** provide the same credential isolation as model services. The group permissions restrict direct file access, not a complete boundary between agents sharing a UID and workspace.
+
+`nook login keep-refresh on` stages the agy refresh token in the VM, readable by the `node` user, so `agy` started from `nook shell` can refresh its own access token during long sessions. Any process in the VM can then read that refresh token. Codex tokens are always stripped, because codex refresh tokens rotate on use and an in-VM refresh would invalidate the Mac vault copy. `off` (the default) restores stripped, group-isolated tokens.
 
 ## Storage and upgrading
 

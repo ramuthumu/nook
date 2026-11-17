@@ -537,6 +537,7 @@ func (a *App) RunCLI(argv []string) (result error) {
 			guest = args[0]
 			rawHost = args[1]
 		}
+		guest = strings.TrimRight(guest, "/")
 		if strings.HasPrefix(rawHost, "~/") {
 			if home, err := os.UserHomeDir(); err == nil {
 				rawHost = filepath.Join(home, rawHost[2:])
@@ -553,13 +554,13 @@ func (a *App) RunCLI(argv []string) (result error) {
 			if _, err := os.Stat(hostPath); err != nil {
 				return fmt.Errorf("Source does not exist: %s", hostPath)
 			}
-			if _, err := a.Execute([]string{"test", "!", "-e", guest}, defaultDir, false, false); err != nil {
+			if _, err := a.Execute([]string{"sh", "-c", `test ! -e "$1" && test ! -L "$1" && test "$(realpath -m -- "$1")" = "$1"`, "nook", guest}, defaultDir, false, false); err != nil {
 				return err
 			}
 			if err := a.Runner.Run([]string{"copy", hostPath, fmt.Sprintf("%s:%s", containerName, guest)}, a.Stdin, a.Stdout, a.Stderr); err != nil {
 				return err
 			}
-			_, err := a.Execute([]string{"chown", "-R", "1000:1000", guest}, defaultDir, true, false)
+			_, err := a.Execute([]string{"chown", "-Rh", "1000:1000", guest}, defaultDir, true, false)
 			return err
 		}
 		if _, err := os.Stat(hostPath); err == nil {
@@ -580,7 +581,7 @@ func (a *App) RunCLI(argv []string) (result error) {
 					return err
 				}
 				if a.keepRefreshEnabled() {
-					fmt.Fprintln(a.Stdout, "Agent credentials synced to VM RAM (/run/nook-secrets) with refresh tokens kept for in-VM refresh.")
+					fmt.Fprintln(a.Stdout, "Agent credentials synced to VM RAM (/run/nook-secrets); agy keeps its refresh token for in-VM refresh, codex stays stripped.")
 				} else {
 					fmt.Fprintln(a.Stdout, "Agent credentials synced to isolated VM RAM (/run/nook-secrets) with refresh tokens stripped.")
 				}
@@ -596,7 +597,7 @@ func (a *App) RunCLI(argv []string) (result error) {
 				if err := a.SyncAgentCredentials(); err != nil {
 					return err
 				}
-				fmt.Fprintf(a.Stdout, "In-VM OAuth refresh_token persistence: %s\n", args[1])
+				fmt.Fprintf(a.Stdout, "In-VM agy refresh_token persistence: %s (codex tokens are always stripped)\n", args[1])
 				return nil
 			}
 			if len(args) != 1 || (args[0] != "codex" && args[0] != "agy") {

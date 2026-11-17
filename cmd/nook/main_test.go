@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -297,9 +298,21 @@ func TestUpdateRunsUnprivileged(t *testing.T) {
 	}
 }
 
-func TestKeepRefreshStagesReadableTokensWithRefresh(t *testing.T) {
+func stagedSecrets(script string) map[string]string {
+	out := map[string]string{}
+	re := regexp.MustCompile(`printf '%s' '([A-Za-z0-9+/=]+)' \| base64 -d > (\S+)`)
+	for _, m := range re.FindAllStringSubmatch(script, -1) {
+		if b, err := base64.StdEncoding.DecodeString(m[1]); err == nil {
+			out[m[2]] = string(b)
+		}
+	}
+	return out
+}
+
+func TestKeepRefreshAppliesToAgyOnly(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("NOOK_VAULT_DIR", "")
+	t.Setenv("NOOK_KEEP_REFRESH", "")
 	state := t.TempDir()
 	runner := &fakeRunner{
 		outputFn: func(args []string) ([]byte, error) {
@@ -315,6 +328,9 @@ func TestKeepRefreshStagesReadableTokensWithRefresh(t *testing.T) {
 	if err := atomicWrite(filepath.Join(state, "vault", "agy-oauth.json"), []byte(`{"token":{"access_token":"ya29.test","refresh_token":"1//0g-keep-me","token_type":"Bearer","expiry":"2099-01-01T00:00:00Z"}}`)); err != nil {
 		t.Fatal(err)
 	}
+	if err := atomicWrite(filepath.Join(state, "vault", "codex-auth.json"), futureAuth("rt-codex-rotating")); err != nil {
+		t.Fatal(err)
+	}
 	if err := app.RunCLI([]string{"login", "keep-refresh", "on"}); err != nil {
 		t.Fatalf("keep-refresh on failed: %v", err)
 	}
@@ -324,15 +340,42 @@ func TestKeepRefreshStagesReadableTokensWithRefresh(t *testing.T) {
 	if len(runner.outputCalls) == 0 {
 		t.Fatal("expected SyncAgentCredentials to stage credentials")
 	}
-	script := runner.outputCalls[len(runner.outputCalls)-1][len(runner.outputCalls[len(runner.outputCalls)-1])-1]
-	if !strings.Contains(script, "chown -R 1000:1000 /run/nook-secrets/agy") {
-		t.Fatalf("expected 1000:1000 ownership in %q", script)
+	last := runner.outputCalls[len(runner.outputCalls)-1]
+	script := last[len(last)-1]
+	secrets := stagedSecrets(script)
+
+	if !strings.Contains(secrets[vmSecretAgyPath], "1//0g-keep-me") {
+		t.Fatalf("expected agy refresh token to be staged, got %q", secrets[vmSecretAgyPath])
 	}
-	if !strings.Contains(script, "1//0g-keep-me") {
-		// Payload is base64-encoded in the script; check decoded or base64 substring.
-		b64 := base64.StdEncoding.EncodeToString([]byte("1//0g-keep-me"))
-		if !strings.Contains(script, "MS8vMGcta2VlcC1tZQ") && !strings.Contains(script, b64[:8]) {
-			t.Fatalf("expected refresh token in staged script")
+	if !strings.Contains(script, "chown -R 1000:1000 /run/nook-secrets/agy") {
+		t.Fatalf("expected agy secrets owned by 1000:1000 in %q", script)
+	}
+	codex, ok := secrets[vmSecretCodexPath]
+	if !ok {
+		t.Fatal("expected codex credentials to be staged")
+	}
+	if strings.Contains(codex, "rt-codex-rotating") {
+		t.Fatal("codex refresh token must never be staged; it rotates on use")
+	}
+	if !strings.Contains(script, "chown -R 0:"+codexAuthGID+" /run/nook-secrets/codex") {
+		t.Fatalf("expected codex secrets to stay group-isolated in %q", script)
+	}
+}
+
+func TestReadGuestFileIsBoundedAndUnprivileged(t *testing.T) {
+	runner := &fakeRunner{}
+	app, _, _ := newTestApp(runner)
+	if _, err := app.readGuestFile(vmAgyAuthPath); err != nil {
+		t.Fatal(err)
+	}
+	call := runner.outputCalls[0]
+	if call[slices.Index(call, "--user")+1] != "1000:1000" {
+		t.Fatalf("expected unprivileged read, got %v", call)
+	}
+	joined := strings.Join(call, " ")
+	for _, want := range []string{"test ! -L", "head -c 65536", vmAgyAuthPath} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected %q in %v", want, call)
 		}
 	}
 }

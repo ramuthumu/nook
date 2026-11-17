@@ -278,6 +278,14 @@ func (a *App) migrateLegacyCredentials() error {
 	}
 	return nil
 }
+
+// readGuestFile reads a small regular file from the VM as the unprivileged user.
+// Symlinks, FIFOs, and oversized files are refused so the guest cannot redirect
+// or stall the read.
+func (a *App) readGuestFile(path string) (string, error) {
+	return a.Execute([]string{"sh", "-c", `test -f "$1" && test ! -L "$1" && head -c 65536 -- "$1"`, "nook", path}, defaultDir, false, true)
+}
+
 func (a *App) keepRefreshPath() string {
 	return filepath.Join(a.stateDir(), "keep-refresh")
 }
@@ -351,7 +359,7 @@ func (a *App) syncAgentCredentialsLocked() error {
 	}
 
 	if _, err := os.Stat(codexVault); os.IsNotExist(err) {
-		if out, err := a.Execute([]string{"cat", vmCodexAuthPath}, defaultDir, true, true); err == nil {
+		if out, err := a.readGuestFile(vmCodexAuthPath); err == nil {
 			raw := []byte(strings.TrimSpace(out))
 			if hasNonEmptyRefreshToken(raw, true) {
 				if err := atomicWrite(codexVault, raw); err != nil {
@@ -361,7 +369,7 @@ func (a *App) syncAgentCredentialsLocked() error {
 		}
 	}
 	if _, err := os.Stat(agyVault); os.IsNotExist(err) {
-		if out, err := a.Execute([]string{"cat", vmAgyAuthPath}, defaultDir, true, true); err == nil {
+		if out, err := a.readGuestFile(vmAgyAuthPath); err == nil {
 			raw := []byte(strings.TrimSpace(out))
 			if hasNonEmptyRefreshToken(raw, false) {
 				if err := atomicWrite(agyVault, raw); err != nil {
@@ -383,17 +391,10 @@ func (a *App) syncAgentCredentialsLocked() error {
 				return err
 			}
 		}
-		payload := raw
-		if !keepRefresh {
-			stripped, _, stripErr := StripCodexRefreshToken(raw)
-			if stripErr == nil {
-				payload = stripped
-			} else {
-				payload = nil
-			}
-		}
-		if payload != nil {
-			scriptParts = append(scriptParts, stageCredentialScript("/run/nook-secrets/codex", vmSecretCodexPath, vmCodexAuthPath, codexAuthGID, payload, keepRefresh))
+		// Codex refresh tokens rotate on use. An in-VM refresh would invalidate the
+		// vault copy, so codex always receives a stripped token, even with keep-refresh.
+		if stripped, _, stripErr := StripCodexRefreshToken(raw); stripErr == nil {
+			scriptParts = append(scriptParts, stageCredentialScript("/run/nook-secrets/codex", vmSecretCodexPath, vmCodexAuthPath, codexAuthGID, stripped, false))
 		}
 	}
 
@@ -447,7 +448,7 @@ func (a *App) EvacuateInteractiveLogin(target string) error {
 	if target == "agy" {
 		path, name = vmAgyAuthPath, "agy-oauth.json"
 	}
-	out, readErr := a.Execute([]string{"cat", path}, defaultDir, true, true)
+	out, readErr := a.readGuestFile(path)
 	raw := []byte(strings.TrimSpace(out))
 	if readErr == nil && hasNonEmptyRefreshToken(raw, target == "codex") {
 		if err := atomicWrite(filepath.Join(dir, name), raw); err != nil {
