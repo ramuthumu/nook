@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="assets/logo.png" alt="Nook logo" width="120" />
+</p>
+
 # Nook
 
 A persistent Linux development VM for coding agents on Apple Silicon. Repositories and tools live inside Linux; model service keys stay in the Mac Keychain.

@@ -18,7 +18,27 @@ cp "$ROOT/bin/nook" "$APP_DIR/Contents/MacOS/nook"
 cp "$ROOT/Dockerfile" "$ROOT/entrypoint.sh" "$APP_DIR/Contents/Resources/"
 cp -R "$ROOT/vm" "$APP_DIR/Contents/Resources/vm"
 
-cat > "$APP_DIR/Contents/Info.plist" <<'EOF'
+ICON_PLIST=""
+if [ -f "$ROOT/assets/logo.png" ] && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
+    ICONSET_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nook-iconset.XXXXXX")/AppIcon.iconset"
+    mkdir -p "$ICONSET_DIR"
+    sips -z 16 16     "$ROOT/assets/logo.png" --out "$ICONSET_DIR/icon_16x16.png"      >/dev/null
+    sips -z 32 32     "$ROOT/assets/logo.png" --out "$ICONSET_DIR/icon_16x16@2x.png"   >/dev/null
+    sips -z 32 32     "$ROOT/assets/logo.png" --out "$ICONSET_DIR/icon_32x32.png"      >/dev/null
+    sips -z 64 64     "$ROOT/assets/logo.png" --out "$ICONSET_DIR/icon_32x32@2x.png"   >/dev/null
+    sips -z 128 128   "$ROOT/assets/logo.png" --out "$ICONSET_DIR/icon_128x128.png"    >/dev/null
+    sips -z 256 256   "$ROOT/assets/logo.png" --out "$ICONSET_DIR/icon_128x128@2x.png" >/dev/null
+    sips -z 256 256   "$ROOT/assets/logo.png" --out "$ICONSET_DIR/icon_256x256.png"    >/dev/null
+    sips -z 512 512   "$ROOT/assets/logo.png" --out "$ICONSET_DIR/icon_256x256@2x.png" >/dev/null
+    sips -z 512 512   "$ROOT/assets/logo.png" --out "$ICONSET_DIR/icon_512x512.png"    >/dev/null
+    cp "$ROOT/assets/logo.png"                      "$ICONSET_DIR/icon_512x512@2x.png"
+    iconutil -c icns "$ICONSET_DIR" -o "$APP_DIR/Contents/Resources/AppIcon.icns"
+    rm -rf "$(dirname "$ICONSET_DIR")"
+    ICON_PLIST="    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>"
+fi
+
+cat > "$APP_DIR/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -31,6 +51,7 @@ cat > "$APP_DIR/Contents/Info.plist" <<'EOF'
     <string>Nook</string>
     <key>CFBundleDisplayName</key>
     <string>Nook</string>
+${ICON_PLIST}
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
