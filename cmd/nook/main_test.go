@@ -379,3 +379,21 @@ func TestReadGuestFileIsBoundedAndUnprivileged(t *testing.T) {
 		}
 	}
 }
+
+func TestTTYExecSetsNookTTYAndUnsetsStaticDimensions(t *testing.T) {
+	app, _, _ := newTestApp(&fakeRunner{})
+	app.IsTTY = func() bool { return true }
+	args := app.BuildExecArgsWithOptions([]string{"agy", "--help"}, "/home/node/repos", false, false, agyAuthGID, nil)
+
+	ttyID := extractNookTTY(args)
+	if ttyID == "" {
+		t.Fatalf("expected NOOK_TTY env in args: %v", args)
+	}
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "unset LINES COLUMNS NOOK_TTY") {
+		t.Fatalf("expected inline runner to unset LINES/COLUMNS/NOOK_TTY in %v", args)
+	}
+	if !slices.Equal(args[len(args)-2:], []string{"agy", "--help"}) {
+		t.Fatalf("expected original command preserved at tail, got %v", args)
+	}
+}

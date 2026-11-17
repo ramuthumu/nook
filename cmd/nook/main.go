@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -70,6 +71,15 @@ func disableHostONLCR() func() {
 	return func() {}
 }
 
+func extractNookTTY(args []string) string {
+	for i := 1; i < len(args); i++ {
+		if args[i-1] == "--env" && strings.HasPrefix(args[i], "NOOK_TTY=") {
+			return strings.TrimPrefix(args[i], "NOOK_TTY=")
+		}
+	}
+	return ""
+}
+
 func (ContainerRunner) Run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	cmd := exec.Command(containerExecutable(), args...)
 	cmd.Stdin = stdin
@@ -79,20 +89,65 @@ func (ContainerRunner) Run(args []string, stdin io.Reader, stdout, stderr io.Wri
 		cleanup := disableHostONLCR()
 		defer cleanup()
 	}
-	sigCh := make(chan os.Signal, 1)
+	ttyID := extractNookTTY(args)
+	sigCh := make(chan os.Signal, 4)
 	signal.Notify(sigCh, syscall.SIGWINCH)
 	defer signal.Stop(sigCh)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
 	go func() {
-		for range sigCh {
-			if cmd.Process != nil {
-				_ = cmd.Process.Signal(syscall.SIGWINCH)
+		defer wg.Done()
+		var resizeTimer *time.Timer
+		var timerCh <-chan time.Time
+		defer func() {
+			if resizeTimer != nil {
+				resizeTimer.Stop()
+			}
+		}()
+		for {
+			select {
+			case <-done:
+				return
+			case <-sigCh:
+				if cmd.Process != nil {
+					_ = cmd.Process.Signal(syscall.SIGWINCH)
+				}
+				if ttyID != "" {
+					if resizeTimer == nil {
+						resizeTimer = time.NewTimer(40 * time.Millisecond)
+					} else {
+						if !resizeTimer.Stop() {
+							select {
+							case <-resizeTimer.C:
+							default:
+							}
+						}
+						resizeTimer.Reset(40 * time.Millisecond)
+					}
+					timerCh = resizeTimer.C
+				}
+			case <-timerCh:
+				timerCh = nil
+				rows, cols := getTTYDimensions()
+				_ = exec.Command(
+					containerExecutable(), "exec", "--user", "1000:1000", containerName,
+					"sh", "-c", `pts=$(cat "$1" 2>/dev/null) && [ -n "$pts" ] && stty rows "$2" cols "$3" < "$pts" 2>/dev/null || true`,
+					"nook", "/tmp/nook-tty-"+ttyID, fmt.Sprintf("%d", rows), fmt.Sprintf("%d", cols),
+				).Run()
 			}
 		}
 	}()
-	return cmd.Wait()
+	err := cmd.Wait()
+	close(done)
+	wg.Wait()
+	if ttyID != "" {
+		_ = exec.Command(containerExecutable(), "exec", "--user", "1000:1000", containerName, "rm", "-f", "/tmp/nook-tty-"+ttyID).Run()
+	}
+	return err
 }
 
 func (ContainerRunner) Output(args []string) ([]byte, error) {
@@ -253,21 +308,25 @@ func (a *App) BuildExecArgsWithOptions(command []string, directory string, root 
 	for _, kv := range extraEnv {
 		args = append(args, "--env", kv)
 	}
+	isTTY := !capture && a.IsTTY != nil && a.IsTTY()
+	ttyID := ""
 	if !capture {
 		args = append(args, "--interactive")
-		if a.IsTTY != nil && a.IsTTY() {
+		if isTTY {
+			ttyID = fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
 			args = append(args, "--tty")
 			rows, cols := getTTYDimensions()
 			args = append(args, "--env", fmt.Sprintf("LINES=%d", rows))
 			args = append(args, "--env", fmt.Sprintf("COLUMNS=%d", cols))
+			args = append(args, "--env", "NOOK_TTY="+ttyID)
 		}
 	}
 	args = append(args, containerName)
 	if !root {
 		args = append(args, "setpriv", "--no-new-privs")
 	}
-	if !capture && a.IsTTY != nil && a.IsTTY() {
-		args = append(args, "/usr/local/bin/nook-runner")
+	if isTTY {
+		args = append(args, "sh", "-c", `if [ -t 0 ]; then if [ -n "$NOOK_TTY" ]; then tty > "/tmp/nook-tty-$NOOK_TTY" 2>/dev/null || true; fi; if [ -n "$LINES" ] && [ -n "$COLUMNS" ]; then stty rows "$LINES" cols "$COLUMNS" 2>/dev/null || true; fi; stty iutf8 2>/dev/null || true; fi; unset LINES COLUMNS NOOK_TTY; exec "$@"`, "nook-runner")
 	}
 	args = append(args, command...)
 	return args

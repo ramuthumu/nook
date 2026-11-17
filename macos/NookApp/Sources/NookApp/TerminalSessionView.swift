@@ -9,6 +9,11 @@ final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate 
     private var desiredRestartToken: Int = 0
     private var startedRestartToken: Int = -1
     private var metalConfigured: Bool = false
+    private var hasLaidOut: Bool = false
+    private var currentFontSize: CGFloat = 13.0
+    var onZoomIn: (() -> Void)?
+    var onZoomOut: (() -> Void)?
+    var onResetZoom: (() -> Void)?
     var isTabSelected: Bool = false {
         didSet {
             isHidden = !isTabSelected
@@ -69,6 +74,7 @@ final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate 
 
     override func layout() {
         super.layout()
+        hasLaidOut = true
         startIfReady()
     }
 
@@ -77,9 +83,47 @@ final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate 
         startIfReady()
     }
 
+    func setFontSize(_ size: CGFloat) {
+        guard abs(currentFontSize - size) > 0.01 else { return }
+        currentFontSize = size
+        if let menlo = NSFont(name: "Menlo-Regular", size: size) {
+            terminalView.font = menlo
+        } else {
+            terminalView.font = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard isTabSelected, !isHidden else {
+            return super.performKeyEquivalent(with: event)
+        }
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function])
+        if mods == .command || mods == [.command, .shift] {
+            switch event.charactersIgnoringModifiers {
+            case "+", "=":
+                onZoomIn?()
+                return true
+            case "-", "_":
+                if mods == .command {
+                    onZoomOut?()
+                    return true
+                }
+            case "0":
+                if mods == .command {
+                    onResetZoom?()
+                    return true
+                }
+            default:
+                break
+            }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
     private func startIfReady() {
         guard isTabSelected,
               window != nil,
+              hasLaidOut,
               bounds.width > 100,
               bounds.height > 100,
               desiredRestartToken != startedRestartToken else {
@@ -126,15 +170,27 @@ struct NookTerminalRepresentable: NSViewRepresentable {
     let arguments: [String]
     let restartToken: Int
     let isSelected: Bool
+    let fontSize: CGFloat
+    let onZoomIn: () -> Void
+    let onZoomOut: () -> Void
+    let onResetZoom: () -> Void
 
     func makeNSView(context: Context) -> NookTerminalContainerView {
         let view = NookTerminalContainerView(executablePath: executablePath, arguments: arguments)
+        view.onZoomIn = onZoomIn
+        view.onZoomOut = onZoomOut
+        view.onResetZoom = onResetZoom
+        view.setFontSize(fontSize)
         view.setRestartToken(restartToken)
         view.isTabSelected = isSelected
         return view
     }
 
     func updateNSView(_ nsView: NookTerminalContainerView, context: Context) {
+        nsView.onZoomIn = onZoomIn
+        nsView.onZoomOut = onZoomOut
+        nsView.onResetZoom = onResetZoom
+        nsView.setFontSize(fontSize)
         nsView.setRestartToken(restartToken)
         nsView.isTabSelected = isSelected
     }

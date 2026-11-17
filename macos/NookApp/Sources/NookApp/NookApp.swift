@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct NookMainView: View {
-    @StateObject private var vm = NookViewModel()
+    @ObservedObject var vm: NookViewModel
     @State private var isDropTargeted = false
 
     var body: some View {
@@ -16,7 +16,11 @@ struct NookMainView: View {
                         executablePath: vm.nookBinaryPath,
                         arguments: [tab.rawValue],
                         restartToken: vm.restartToken[tab, default: 0],
-                        isSelected: vm.selectedTab == tab
+                        isSelected: vm.selectedTab == tab,
+                        fontSize: vm.fontSize,
+                        onZoomIn: { vm.zoomIn() },
+                        onZoomOut: { vm.zoomOut() },
+                        onResetZoom: { vm.resetZoom() }
                     )
                     .opacity(vm.selectedTab == tab ? 1.0 : 0.0)
                     .allowsHitTesting(vm.selectedTab == tab)
@@ -250,12 +254,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct NookDesktopApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+    @StateObject private var vm = NookViewModel()
 
     var body: some Scene {
         WindowGroup("Nook — Isolated Agent Environment") {
-            NookMainView()
+            NookMainView(vm: vm)
                 .frame(minWidth: 920, minHeight: 600)
                 .preferredColorScheme(.dark)
+        }
+        .commands {
+            CommandGroup(after: .toolbar) {
+                Button("Zoom In") { vm.zoomIn() }
+                    .keyboardShortcut("+", modifiers: .command)
+                Button("Zoom In (Alt)") { vm.zoomIn() }
+                    .keyboardShortcut("=", modifiers: .command)
+                Button("Zoom Out") { vm.zoomOut() }
+                    .keyboardShortcut("-", modifiers: .command)
+                Button("Actual Size") { vm.resetZoom() }
+                    .keyboardShortcut("0", modifiers: .command)
+            }
         }
     }
 }

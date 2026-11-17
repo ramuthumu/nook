@@ -5,4 +5,5 @@ if [ -t 0 ]; then
     fi
     stty iutf8 2>/dev/null || true
 fi
+unset LINES COLUMNS
 exec "$@"

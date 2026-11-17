@@ -64,6 +64,7 @@ final class NookViewModel: ObservableObject {
     @Published var selectedTab: NookTab = .codex
     @Published var restartToken: [NookTab: Int] = [.codex: 0, .agy: 0, .shell: 0]
     @Published var showExportSheet: Bool = false
+    @Published var fontSize: CGFloat = 13.0
 
     let nookBinaryPath: String
     private var timer: Timer?
@@ -181,6 +182,18 @@ final class NookViewModel: ObservableObject {
 
     func restartCurrentTab() {
         restartToken[selectedTab, default: 0] += 1
+    }
+
+    func zoomIn() {
+        fontSize = min(fontSize + 1.0, 32.0)
+    }
+
+    func zoomOut() {
+        fontSize = max(fontSize - 1.0, 9.0)
+    }
+
+    func resetZoom() {
+        fontSize = 13.0
     }
 
     func promptImport() {
