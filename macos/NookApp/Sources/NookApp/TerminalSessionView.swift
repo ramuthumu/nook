@@ -11,6 +11,7 @@ final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate 
     private var metalConfigured: Bool = false
     private var hasLaidOut: Bool = false
     private var currentFontSize: CGFloat = 13.0
+    private var appliedTheme: NookTerminalTheme?
     var onZoomIn: (() -> Void)?
     var onZoomOut: (() -> Void)?
     var onResetZoom: (() -> Void)?
@@ -39,20 +40,11 @@ final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate 
 
     private func setupTerminal() {
         wantsLayer = true
-        let bg = NSColor(calibratedRed: 0.08, green: 0.09, blue: 0.11, alpha: 1.0)
-        layer?.backgroundColor = bg.cgColor
-
         terminalView.translatesAutoresizingMaskIntoConstraints = false
         terminalView.processDelegate = self
-        if let menlo = NSFont(name: "Menlo-Regular", size: 13) {
-            terminalView.font = menlo
-        } else {
-            terminalView.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-        }
-        terminalView.nativeBackgroundColor = bg
-        terminalView.nativeForegroundColor = NSColor(calibratedRed: 0.91, green: 0.93, blue: 0.96, alpha: 1.0)
-        terminalView.caretColor = NSColor(calibratedRed: 0.45, green: 0.72, blue: 1.0, alpha: 1.0)
+        terminalView.font = resolveFont(family: nil, size: currentFontSize)
         terminalView.optionAsMetaKey = true
+        applyTheme(.neutralDark)
 
         addSubview(terminalView)
         NSLayoutConstraint.activate([
@@ -61,6 +53,49 @@ final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate 
             terminalView.topAnchor.constraint(equalTo: topAnchor),
             terminalView.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
+    }
+
+    private func resolveFont(family: String?, size: CGFloat) -> NSFont {
+        if let family, !family.isEmpty {
+            if let direct = NSFont(name: family, size: size) {
+                return direct
+            }
+            if let managed = NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: size) {
+                return managed
+            }
+        }
+        return NSFont(name: "Menlo-Regular", size: size) ?? NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+    }
+
+    func applyTheme(_ theme: NookTerminalTheme) {
+        guard appliedTheme != theme else { return }
+        let fontFamilyChanged = appliedTheme?.fontFamily != theme.fontFamily
+        appliedTheme = theme
+
+        let bg = theme.backgroundColor
+        layer?.backgroundColor = bg.cgColor
+        terminalView.nativeBackgroundColor = bg
+        terminalView.nativeForegroundColor = theme.foregroundColor
+        terminalView.caretColor = theme.cursorColor
+        terminalView.caretTextColor = theme.cursorTextColor
+        if let selBg = theme.selectionBackgroundColor {
+            terminalView.selectedTextBackgroundColor = selBg
+        }
+        if let selFg = theme.selectionForegroundColor {
+            terminalView.selectedTextForegroundColor = selFg
+        }
+
+        let ansiColors: [SwiftTerm.Color] = theme.paletteHex.compactMap { hex in
+            guard let (r, g, b) = NookTerminalTheme.rgbComponents(fromHex: hex) else { return nil }
+            return SwiftTerm.Color(red8: r, green8: g, blue8: b)
+        }
+        if ansiColors.count == 16 {
+            terminalView.installColors(ansiColors)
+        }
+
+        if fontFamilyChanged {
+            terminalView.font = resolveFont(family: theme.fontFamily, size: currentFontSize)
+        }
     }
 
     override func viewDidMoveToWindow() {
@@ -86,11 +121,7 @@ final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate 
     func setFontSize(_ size: CGFloat) {
         guard abs(currentFontSize - size) > 0.01 else { return }
         currentFontSize = size
-        if let menlo = NSFont(name: "Menlo-Regular", size: size) {
-            terminalView.font = menlo
-        } else {
-            terminalView.font = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
-        }
+        terminalView.font = resolveFont(family: appliedTheme?.fontFamily, size: size)
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -171,6 +202,7 @@ struct NookTerminalRepresentable: NSViewRepresentable {
     let restartToken: Int
     let isSelected: Bool
     let fontSize: CGFloat
+    let theme: NookTerminalTheme
     let onZoomIn: () -> Void
     let onZoomOut: () -> Void
     let onResetZoom: () -> Void
@@ -180,6 +212,7 @@ struct NookTerminalRepresentable: NSViewRepresentable {
         view.onZoomIn = onZoomIn
         view.onZoomOut = onZoomOut
         view.onResetZoom = onResetZoom
+        view.applyTheme(theme)
         view.setFontSize(fontSize)
         view.setRestartToken(restartToken)
         view.isTabSelected = isSelected
@@ -190,6 +223,7 @@ struct NookTerminalRepresentable: NSViewRepresentable {
         nsView.onZoomIn = onZoomIn
         nsView.onZoomOut = onZoomOut
         nsView.onResetZoom = onResetZoom
+        nsView.applyTheme(theme)
         nsView.setFontSize(fontSize)
         nsView.setRestartToken(restartToken)
         nsView.isTabSelected = isSelected

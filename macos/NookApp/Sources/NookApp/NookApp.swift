@@ -18,6 +18,7 @@ struct NookMainView: View {
                         restartToken: vm.restartToken[tab, default: 0],
                         isSelected: vm.selectedTab == tab,
                         fontSize: vm.fontSize,
+                        theme: vm.activeTheme,
                         onZoomIn: { vm.zoomIn() },
                         onZoomOut: { vm.zoomOut() },
                         onResetZoom: { vm.resetZoom() }
@@ -30,7 +31,7 @@ struct NookMainView: View {
             Divider()
             footerBar
         }
-        .background(Color(nsColor: NSColor(calibratedRed: 0.08, green: 0.09, blue: 0.11, alpha: 1.0)))
+        .background(Color(nsColor: vm.activeTheme.backgroundColor))
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             guard let first = providers.first else { return false }
             _ = first.loadObject(ofClass: URL.self) { url, _ in
@@ -123,6 +124,14 @@ struct NookMainView: View {
             }
 
             HStack(spacing: 6) {
+                Menu {
+                    themeMenuItems
+                } label: {
+                    Label("Theme", systemImage: "paintpalette")
+                }
+                .controlSize(.small)
+                .help("Terminal color theme (Ghostty config & presets)")
+
                 Button {
                     vm.promptImport()
                 } label: {
@@ -145,7 +154,53 @@ struct NookMainView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
-        .background(Color(nsColor: NSColor(calibratedRed: 0.11, green: 0.12, blue: 0.15, alpha: 1.0)))
+        .background(Color(nsColor: vm.activeTheme.chromeBackgroundColor))
+    }
+
+    @ViewBuilder
+    private var themeMenuItems: some View {
+        Button {
+            vm.selectTheme("auto")
+        } label: {
+            if vm.selectedThemeID == "auto" {
+                Label("Auto (Ghostty Config)", systemImage: "checkmark")
+            } else {
+                Text("Auto (Ghostty Config)")
+            }
+        }
+        Button {
+            vm.reloadGhosttyConfig()
+        } label: {
+            Label("Reload Ghostty Config", systemImage: "arrow.clockwise")
+        }
+        Divider()
+        ForEach([("neutral", "Neutral Dark"), ("ghostty-default", "Ghostty Default"), ("warm-charcoal", "Warm Charcoal")], id: \.0) { preset in
+            Button {
+                vm.selectTheme(preset.0)
+            } label: {
+                if vm.selectedThemeID == preset.0 {
+                    Label(preset.1, systemImage: "checkmark")
+                } else {
+                    Text(preset.1)
+                }
+            }
+        }
+        if !vm.availableGhosttyThemes.isEmpty {
+            Divider()
+            Menu("Ghostty Themes") {
+                ForEach(vm.availableGhosttyThemes, id: \.self) { name in
+                    Button {
+                        vm.selectTheme(name)
+                    } label: {
+                        if vm.selectedThemeID == name {
+                            Label(name, systemImage: "checkmark")
+                        } else {
+                            Text(name)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private var footerBar: some View {
@@ -164,7 +219,7 @@ struct NookMainView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 5)
-        .background(Color(nsColor: NSColor(calibratedRed: 0.10, green: 0.11, blue: 0.14, alpha: 1.0)))
+        .background(Color(nsColor: vm.activeTheme.chromeBackgroundColor))
     }
 
     private var statusColor: Color {
@@ -272,6 +327,22 @@ struct NookDesktopApp: App {
                     .keyboardShortcut("-", modifiers: .command)
                 Button("Actual Size") { vm.resetZoom() }
                     .keyboardShortcut("0", modifiers: .command)
+            }
+            CommandMenu("Theme") {
+                Button("Auto (Ghostty Config)") { vm.selectTheme("auto") }
+                Button("Reload Ghostty Config") { vm.reloadGhosttyConfig() }
+                Divider()
+                Button("Neutral Dark") { vm.selectTheme("neutral") }
+                Button("Ghostty Default") { vm.selectTheme("ghostty-default") }
+                Button("Warm Charcoal") { vm.selectTheme("warm-charcoal") }
+                if !vm.availableGhosttyThemes.isEmpty {
+                    Divider()
+                    Menu("Ghostty Themes") {
+                        ForEach(vm.availableGhosttyThemes, id: \.self) { name in
+                            Button(name) { vm.selectTheme(name) }
+                        }
+                    }
+                }
             }
         }
     }

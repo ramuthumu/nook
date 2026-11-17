@@ -55,6 +55,335 @@ enum NookTab: String, CaseIterable, Identifiable {
     }
 }
 
+struct NookTerminalTheme: Equatable {
+    let id: String
+    let name: String
+    var backgroundHex: String
+    var foregroundHex: String
+    var cursorHex: String
+    var cursorTextHex: String?
+    var selectionBackgroundHex: String?
+    var selectionForegroundHex: String?
+    var paletteHex: [String]
+    var fontFamily: String?
+
+    var backgroundColor: NSColor {
+        Self.nsColor(fromHex: backgroundHex) ?? NSColor(srgbRed: 0.12, green: 0.12, blue: 0.12, alpha: 1.0)
+    }
+
+    var foregroundColor: NSColor {
+        Self.nsColor(fromHex: foregroundHex) ?? NSColor(srgbRed: 0.90, green: 0.90, blue: 0.90, alpha: 1.0)
+    }
+
+    var cursorColor: NSColor {
+        Self.nsColor(fromHex: cursorHex) ?? foregroundColor
+    }
+
+    var cursorTextColor: NSColor? {
+        cursorTextHex.flatMap { Self.nsColor(fromHex: $0) }
+    }
+
+    var selectionBackgroundColor: NSColor? {
+        selectionBackgroundHex.flatMap { Self.nsColor(fromHex: $0) }
+    }
+
+    var selectionForegroundColor: NSColor? {
+        selectionForegroundHex.flatMap { Self.nsColor(fromHex: $0) }
+    }
+
+    var chromeBackgroundColor: NSColor {
+        let base = backgroundColor.usingColorSpace(.sRGB) ?? backgroundColor
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
+        base.getRed(&r, green: &g, blue: &b, alpha: &a)
+        let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        let delta: CGFloat = lum < 0.5 ? 0.035 : -0.045
+        return NSColor(
+            srgbRed: min(max(r + delta, 0.0), 1.0),
+            green: min(max(g + delta, 0.0), 1.0),
+            blue: min(max(b + delta, 0.0), 1.0),
+            alpha: 1.0
+        )
+    }
+
+    static let ghosttyPaletteHex: [String] = [
+        "#1d1f21", "#cc6666", "#b5bd68", "#f0c674",
+        "#81a2be", "#b294bb", "#8abeb7", "#c5c8c6",
+        "#666666", "#d54e53", "#b9ca4a", "#e7c547",
+        "#7aa6da", "#c397d8", "#70c0b1", "#eaeaea"
+    ]
+
+    static let neutralDark = NookTerminalTheme(
+        id: "neutral",
+        name: "Neutral Dark",
+        backgroundHex: "#1e1e1e",
+        foregroundHex: "#e6e6e6",
+        cursorHex: "#e6e6e6",
+        cursorTextHex: "#1e1e1e",
+        selectionBackgroundHex: "#3a3d41",
+        selectionForegroundHex: "#ffffff",
+        paletteHex: ghosttyPaletteHex,
+        fontFamily: nil
+    )
+
+    static let ghosttyDefault = NookTerminalTheme(
+        id: "ghostty-default",
+        name: "Ghostty Default",
+        backgroundHex: "#282c34",
+        foregroundHex: "#ffffff",
+        cursorHex: "#ffffff",
+        cursorTextHex: "#282c34",
+        selectionBackgroundHex: "#3e4451",
+        selectionForegroundHex: "#ffffff",
+        paletteHex: ghosttyPaletteHex,
+        fontFamily: nil
+    )
+
+    static let warmCharcoal = NookTerminalTheme(
+        id: "warm-charcoal",
+        name: "Warm Charcoal",
+        backgroundHex: "#181818",
+        foregroundHex: "#e4e4e4",
+        cursorHex: "#e4e4e4",
+        cursorTextHex: "#181818",
+        selectionBackgroundHex: "#363636",
+        selectionForegroundHex: "#ffffff",
+        paletteHex: ghosttyPaletteHex,
+        fontFamily: nil
+    )
+
+    static func normalizeHex(_ raw: String) -> String? {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("#") {
+            s.removeFirst()
+        }
+        guard s.count == 6, UInt32(s, radix: 16) != nil else {
+            return nil
+        }
+        return "#" + s.lowercased()
+    }
+
+    static func rgbComponents(fromHex raw: String) -> (UInt16, UInt16, UInt16)? {
+        guard let normalized = normalizeHex(raw) else { return nil }
+        let hex = String(normalized.dropFirst())
+        guard let value = UInt32(hex, radix: 16) else { return nil }
+        let r = UInt16((value >> 16) & 0xFF)
+        let g = UInt16((value >> 8) & 0xFF)
+        let b = UInt16(value & 0xFF)
+        return (r, g, b)
+    }
+
+    static func nsColor(fromHex raw: String) -> NSColor? {
+        guard let (r, g, b) = rgbComponents(fromHex: raw) else { return nil }
+        return NSColor(
+            srgbRed: CGFloat(r) / 255.0,
+            green: CGFloat(g) / 255.0,
+            blue: CGFloat(b) / 255.0,
+            alpha: 1.0
+        )
+    }
+}
+
+enum GhosttyThemeLoader {
+    private static var homeDir: String {
+        FileManager.default.homeDirectoryForCurrentUser.path
+    }
+
+    static func configPaths() -> [String] {
+        [
+            "\(homeDir)/.config/ghostty/config",
+            "\(homeDir)/Library/Application Support/com.mitchellh.ghostty/config"
+        ]
+    }
+
+    static func themeDirectories() -> [String] {
+        [
+            "\(homeDir)/.config/ghostty/themes",
+            "\(homeDir)/Library/Application Support/com.mitchellh.ghostty/themes",
+            "/Applications/Ghostty.app/Contents/Resources/ghostty/themes",
+            "\(homeDir)/Applications/Ghostty.app/Contents/Resources/ghostty/themes"
+        ]
+    }
+
+    static func discoverThemes() -> [String] {
+        var names = Set<String>()
+        let fm = FileManager.default
+        for dir in themeDirectories() {
+            guard let items = try? fm.contentsOfDirectory(atPath: dir) else { continue }
+            for item in items where !item.hasPrefix(".") {
+                var isDir: ObjCBool = false
+                let full = (dir as NSString).appendingPathComponent(item)
+                if fm.fileExists(atPath: full, isDirectory: &isDir), !isDir.boolValue {
+                    names.insert(item)
+                }
+            }
+        }
+        return names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    static func loadTheme(selectionID: String) -> (theme: NookTerminalTheme, fontSize: CGFloat?) {
+        switch selectionID {
+        case "neutral":
+            return (NookTerminalTheme.neutralDark, nil)
+        case "ghostty-default":
+            return (NookTerminalTheme.ghosttyDefault, nil)
+        case "warm-charcoal":
+            return (NookTerminalTheme.warmCharcoal, nil)
+        case "auto":
+            return loadFromGhosttyConfig()
+        default:
+            if let named = loadNamedThemeFile(named: selectionID, base: NookTerminalTheme.ghosttyDefault) {
+                return (named, nil)
+            }
+            return (NookTerminalTheme.neutralDark, nil)
+        }
+    }
+
+    private struct ParsedGhosttyEntries {
+        var themeSpec: String?
+        var fontFamily: String?
+        var fontSize: CGFloat?
+        var colorOverrides: [(String, String)] = []
+    }
+
+    private static func parseConfigText(_ text: String) -> ParsedGhosttyEntries {
+        var parsed = ParsedGhosttyEntries()
+        for rawLine in text.split(whereSeparator: \.isNewline) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || trimmed.hasPrefix("#") {
+                continue
+            }
+            let parts = trimmed.split(separator: "=", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            let key = parts[0].trimmingCharacters(in: .whitespaces)
+            var value = parts[1].trimmingCharacters(in: .whitespaces)
+            if (value.hasPrefix("\"") && value.hasSuffix("\"") && value.count >= 2) ||
+               (value.hasPrefix("'") && value.hasSuffix("'") && value.count >= 2) {
+                value = String(value.dropFirst().dropLast())
+            }
+            switch key {
+            case "theme":
+                parsed.themeSpec = value
+            case "font-family":
+                if !value.isEmpty {
+                    parsed.fontFamily = value
+                }
+            case "font-size":
+                if let size = Double(value), size >= 9, size <= 32 {
+                    parsed.fontSize = CGFloat(size)
+                }
+            case "background", "foreground", "cursor-color", "cursor-text",
+                 "selection-background", "selection-foreground", "palette":
+                parsed.colorOverrides.append((key, value))
+            default:
+                break
+            }
+        }
+        return parsed
+    }
+
+    private static func applyColorOverrides(_ overrides: [(String, String)], to theme: inout NookTerminalTheme) {
+        for (key, value) in overrides {
+            switch key {
+            case "background":
+                if let hex = NookTerminalTheme.normalizeHex(value) { theme.backgroundHex = hex }
+            case "foreground":
+                if let hex = NookTerminalTheme.normalizeHex(value) { theme.foregroundHex = hex }
+            case "cursor-color":
+                if let hex = NookTerminalTheme.normalizeHex(value) { theme.cursorHex = hex }
+            case "cursor-text":
+                if let hex = NookTerminalTheme.normalizeHex(value) { theme.cursorTextHex = hex }
+            case "selection-background":
+                if let hex = NookTerminalTheme.normalizeHex(value) { theme.selectionBackgroundHex = hex }
+            case "selection-foreground":
+                if let hex = NookTerminalTheme.normalizeHex(value) { theme.selectionForegroundHex = hex }
+            case "palette":
+                let parts = value.split(separator: "=", maxSplits: 1)
+                if parts.count == 2,
+                   let idx = Int(parts[0].trimmingCharacters(in: .whitespaces)),
+                   idx >= 0, idx < 16,
+                   let hex = NookTerminalTheme.normalizeHex(String(parts[1])) {
+                    if theme.paletteHex.count < 16 {
+                        theme.paletteHex = NookTerminalTheme.ghosttyPaletteHex
+                    }
+                    theme.paletteHex[idx] = hex
+                }
+            default:
+                break
+            }
+        }
+    }
+
+    private static func resolveThemeName(fromSpec spec: String) -> String? {
+        let trimmed = spec.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if !trimmed.contains(",") && !trimmed.contains("dark:") && !trimmed.contains("light:") {
+            return trimmed
+        }
+        var darkName: String?
+        var lightName: String?
+        for entry in trimmed.split(separator: ",") {
+            let pair = entry.split(separator: ":", maxSplits: 1)
+            guard pair.count == 2 else { continue }
+            let mode = pair[0].trimmingCharacters(in: .whitespaces)
+            let name = pair[1].trimmingCharacters(in: .whitespaces)
+            if mode == "dark" { darkName = name }
+            if mode == "light" { lightName = name }
+        }
+        return darkName ?? lightName
+    }
+
+    private static func loadNamedThemeFile(named name: String, base: NookTerminalTheme) -> NookTerminalTheme? {
+        for dir in themeDirectories() {
+            let path = (dir as NSString).appendingPathComponent(name)
+            guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { continue }
+            let parsed = parseConfigText(text)
+            var theme = NookTerminalTheme(
+                id: name,
+                name: name,
+                backgroundHex: base.backgroundHex,
+                foregroundHex: base.foregroundHex,
+                cursorHex: base.cursorHex,
+                cursorTextHex: base.cursorTextHex,
+                selectionBackgroundHex: base.selectionBackgroundHex,
+                selectionForegroundHex: base.selectionForegroundHex,
+                paletteHex: base.paletteHex,
+                fontFamily: base.fontFamily
+            )
+            applyColorOverrides(parsed.colorOverrides, to: &theme)
+            return theme
+        }
+        return nil
+    }
+
+    private static func loadFromGhosttyConfig() -> (theme: NookTerminalTheme, fontSize: CGFloat?) {
+        var combined = ParsedGhosttyEntries()
+        var foundConfig = false
+        for path in configPaths() {
+            guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { continue }
+            foundConfig = true
+            let parsed = parseConfigText(text)
+            if let t = parsed.themeSpec { combined.themeSpec = t }
+            if let f = parsed.fontFamily { combined.fontFamily = f }
+            if let s = parsed.fontSize { combined.fontSize = s }
+            combined.colorOverrides.append(contentsOf: parsed.colorOverrides)
+        }
+
+        let hasColorConfig = combined.themeSpec != nil || !combined.colorOverrides.isEmpty
+        var theme = (foundConfig && hasColorConfig) ? NookTerminalTheme.ghosttyDefault : NookTerminalTheme.neutralDark
+
+        if let spec = combined.themeSpec,
+           let resolvedName = resolveThemeName(fromSpec: spec),
+           let loaded = loadNamedThemeFile(named: resolvedName, base: NookTerminalTheme.ghosttyDefault) {
+            theme = loaded
+        }
+        applyColorOverrides(combined.colorOverrides, to: &theme)
+        if let fontFamily = combined.fontFamily {
+            theme.fontFamily = fontFamily
+        }
+        return (theme, combined.fontSize)
+    }
+}
+
 final class NookViewModel: ObservableObject {
     @Published var vmState: String = "checking"
     @Published var networkMode: NookNetworkMode = .lan
@@ -65,11 +394,22 @@ final class NookViewModel: ObservableObject {
     @Published var restartToken: [NookTab: Int] = [.codex: 0, .agy: 0, .shell: 0]
     @Published var showExportSheet: Bool = false
     @Published var fontSize: CGFloat = 13.0
+    @Published var selectedThemeID: String
+    @Published var activeTheme: NookTerminalTheme
+    @Published var availableGhosttyThemes: [String] = []
 
     let nookBinaryPath: String
     private var timer: Timer?
 
     init() {
+        let savedThemeID = UserDefaults.standard.string(forKey: "nook.theme") ?? "auto"
+        self.selectedThemeID = savedThemeID
+        let initial = GhosttyThemeLoader.loadTheme(selectionID: savedThemeID)
+        self.activeTheme = initial.theme
+        if let ghosttyFontSize = initial.fontSize {
+            self.fontSize = ghosttyFontSize
+        }
+        self.availableGhosttyThemes = GhosttyThemeLoader.discoverThemes()
         self.nookBinaryPath = Self.resolveNookBinary()
         refreshStatus()
         timer = Timer.scheduledTimer(withTimeInterval: 4.0, repeats: true) { [weak self] _ in
@@ -194,6 +534,22 @@ final class NookViewModel: ObservableObject {
 
     func resetZoom() {
         fontSize = 13.0
+    }
+
+    func selectTheme(_ id: String) {
+        selectedThemeID = id
+        UserDefaults.standard.set(id, forKey: "nook.theme")
+        let loaded = GhosttyThemeLoader.loadTheme(selectionID: id)
+        activeTheme = loaded.theme
+        if id == "auto", let ghosttyFontSize = loaded.fontSize {
+            fontSize = ghosttyFontSize
+        }
+        availableGhosttyThemes = GhosttyThemeLoader.discoverThemes()
+        statusBanner = "Theme: \(loaded.theme.name)"
+    }
+
+    func reloadGhosttyConfig() {
+        selectTheme("auto")
     }
 
     func promptImport() {
