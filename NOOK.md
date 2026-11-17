@@ -88,6 +88,7 @@ Previously installed guest CA certificates and Git credential helpers are not re
 ```sh
 nook import ~/my-project /home/node/repos/my-project
 nook export /home/node/repos/my-project ~/Downloads/my-project-copy
+nook update [codex|agy|pi|all]
 nook admin apt-get update
 nook doctor
 nook status --summary

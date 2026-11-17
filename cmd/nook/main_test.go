@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"slices"
+	"strings"
 
 	"testing"
 	"time"
@@ -235,5 +236,63 @@ func TestAgentGroupCompartmentation(t *testing.T) {
 	userIdx = slices.Index(shellArgs, "--user")
 	if userIdx == -1 || shellArgs[userIdx+1] != "1000:1000" {
 		t.Fatalf("expected shell to run as 1000:1000, got %v", shellArgs)
+	}
+}
+
+func TestUpdateHelpAndValidationDoNotStartVM(t *testing.T) {
+	runner := &fakeRunner{}
+	app, out, _ := newTestApp(runner)
+	if err := app.RunCLI([]string{"update", "help"}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(runner.outputCalls) != 0 || len(runner.runCalls) != 0 {
+		t.Fatalf("expected no container calls for update help, got output=%v run=%v", runner.outputCalls, runner.runCalls)
+	}
+	if !bytes.Contains(out.Bytes(), []byte("codex|agy|pi|all")) {
+		t.Fatalf("expected help output to mention targets, got %s", out.String())
+	}
+
+	if err := app.RunCLI([]string{"update", "invalid"}); err == nil {
+		t.Fatal("expected invalid update target to fail")
+	}
+	if len(runner.outputCalls) != 0 || len(runner.runCalls) != 0 {
+		t.Fatalf("expected no container calls for invalid update target, got output=%v run=%v", runner.outputCalls, runner.runCalls)
+	}
+}
+
+func TestUpdateRunsUnprivileged(t *testing.T) {
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"update", "codex"}, "@openai/codex@latest"},
+		{[]string{"update", "agy"}, "install-agy.sh"},
+		{[]string{"update", "pi"}, "@earendil-works/pi-coding-agent@latest"},
+		{[]string{"update"}, "@openai/codex@latest"},
+	}
+	for _, tc := range cases {
+		runner := &fakeRunner{
+			outputFn: func(args []string) ([]byte, error) {
+				if len(args) >= 2 && args[0] == "inspect" {
+					return validInspectJSON(nil, "running"), nil
+				}
+				return nil, nil
+			},
+		}
+		app, _, _ := newTestApp(runner)
+		if err := app.RunCLI(tc.args); err != nil {
+			t.Fatalf("args %v failed: %v", tc.args, err)
+		}
+		if len(runner.runCalls) != 1 {
+			t.Fatalf("args %v: expected 1 run call, got %d", tc.args, len(runner.runCalls))
+		}
+		call := runner.runCalls[0]
+		userIdx := slices.Index(call, "--user")
+		if userIdx == -1 || call[userIdx+1] != "1000:1000" {
+			t.Fatalf("args %v: expected --user 1000:1000 in %v", tc.args, call)
+		}
+		if !strings.Contains(call[len(call)-1], tc.want) {
+			t.Fatalf("args %v: expected command to contain %q, got %q", tc.args, tc.want, call[len(call)-1])
+		}
 	}
 }

@@ -376,18 +376,18 @@ func (a *App) RunCLI(argv []string) (result error) {
 			dir = strings.TrimPrefix(rest[0], "--dir=")
 			rest = rest[1:]
 		case rest[0] == "-h" || rest[0] == "--help":
-			fmt.Fprintln(a.Stdout, "Usage: nook [--dir PATH] {build,create,start,shell,codex,agy,login,service,doctor,run,admin,network,status,stop,import,export} ...")
+			fmt.Fprintln(a.Stdout, "Usage: nook [--dir PATH] {build,create,start,shell,codex,agy,login,service,doctor,run,admin,network,update,status,stop,import,export} ...")
 			return nil
 		default:
 			return fmt.Errorf("unknown flag: %s", rest[0])
 		}
 	}
 	if len(rest) == 0 {
-		return errors.New("Usage: nook [--dir PATH] {build,create,start,shell,codex,agy,login,service,doctor,run,admin,network,status,stop,import,export} ...")
+		return errors.New("Usage: nook [--dir PATH] {build,create,start,shell,codex,agy,login,service,doctor,run,admin,network,update,status,stop,import,export} ...")
 	}
 	cmd := rest[0]
 	args := rest[1:]
-	validCmds := []string{"build", "create", "start", "app", "shell", "codex", "agy", "login", "secret", "run", "admin", "network", "status", "stop", "import", "export", "service", "gateway", "doctor"}
+	validCmds := []string{"build", "create", "start", "app", "shell", "codex", "agy", "login", "secret", "run", "admin", "network", "update", "status", "stop", "import", "export", "service", "gateway", "doctor"}
 	if !slices.Contains(validCmds, cmd) {
 		return fmt.Errorf("unknown command: %s", cmd)
 	}
@@ -521,6 +521,9 @@ func (a *App) RunCLI(argv []string) (result error) {
 		fmt.Fprintf(a.Stdout, "Network policy: %s\n", args[0])
 		return nil
 
+	case "update":
+		return a.updateCLI(args)
+
 	case "import", "export":
 		if err := a.Ensure(); err != nil {
 			return err
@@ -644,6 +647,47 @@ func (a *App) RunCLI(argv []string) (result error) {
 		_, err = a.ExecuteWithOptions(command, dir, cmd == "admin", false, groupID, extraEnv)
 		return err
 	}
+}
+
+func (a *App) updateCLI(args []string) error {
+	const usage = "Usage: nook update [codex|agy|pi|all|help]"
+	if len(args) > 1 {
+		return errors.New(usage)
+	}
+	target := "all"
+	if len(args) == 1 {
+		target = args[0]
+	}
+	if target == "help" || target == "--help" || target == "-h" {
+		fmt.Fprintln(a.Stdout, "Usage: nook update [codex|agy|pi|all]\n\nUpdates coding agents inside ~/.local/bin in the Nook VM (requires internet/lan+ network mode).")
+		return nil
+	}
+
+	const (
+		updateCodex = `npm install --global --ignore-scripts @openai/codex@latest && codex --version`
+		updateAgy   = `curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/install-agy.sh && bash /tmp/install-agy.sh --dir "$HOME/.local/bin" && rm -f /tmp/install-agy.sh && agy --version`
+		updatePi    = `npm install --global --ignore-scripts @earendil-works/pi-coding-agent@latest && pi --version`
+	)
+
+	var script string
+	switch target {
+	case "codex":
+		script = updateCodex
+	case "agy":
+		script = updateAgy
+	case "pi":
+		script = updatePi
+	case "all":
+		script = updateCodex + " && " + updateAgy + ` && if command -v pi >/dev/null 2>&1; then ` + updatePi + "; fi"
+	default:
+		return errors.New(usage)
+	}
+
+	if err := a.Ensure(); err != nil {
+		return err
+	}
+	_, err := a.Execute([]string{"sh", "-c", script}, defaultDir, false, false)
+	return err
 }
 
 func main() {
