@@ -71,6 +71,7 @@ All sessions in this one VM share service permissions. An agent can use authoriz
 nook login codex
 nook login agy
 nook login sync
+nook login keep-refresh on|off
 ```
 
 These are a separate compatibility path. Refresh tokens are stored in a Mac file vault; access tokens are staged inside the VM and can be read by the corresponding agent. They do **not** provide the same credential isolation as model services. The group permissions restrict direct file access, not a complete boundary between agents sharing a UID and workspace.

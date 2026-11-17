@@ -241,8 +241,8 @@ func hasNonEmptyRefreshToken(raw []byte, isCodex bool) bool {
 }
 
 // SyncAgentCredentials rescues any un-migrated VM tokens into the Mac vault,
-// refreshes expiring tokens on the Mac, strips refresh_tokens, and provisions
-// group-isolated RAM files in /run/nook-secrets inside the VM.
+// refreshes expiring tokens on the Mac, strips refresh_tokens (unless keep-refresh is enabled),
+// and provisions RAM files in /run/nook-secrets inside the VM.
 func (a *App) SyncAgentCredentials() error {
 	unlock, err := lockDirectory(a.vaultDir())
 	if err != nil {
@@ -278,6 +278,45 @@ func (a *App) migrateLegacyCredentials() error {
 	}
 	return nil
 }
+func (a *App) keepRefreshPath() string {
+	return filepath.Join(a.stateDir(), "keep-refresh")
+}
+
+func (a *App) keepRefreshEnabled() bool {
+	if v := strings.TrimSpace(os.Getenv("NOOK_KEEP_REFRESH")); v == "1" || strings.EqualFold(v, "true") {
+		return true
+	}
+	raw, err := os.ReadFile(a.keepRefreshPath())
+	return err == nil && strings.TrimSpace(string(raw)) == "on"
+}
+
+func (a *App) setKeepRefresh(on bool) error {
+	if err := os.MkdirAll(a.stateDir(), 0700); err != nil {
+		return err
+	}
+	val := "off\n"
+	if on {
+		val = "on\n"
+	}
+	return atomicWrite(a.keepRefreshPath(), []byte(val))
+}
+
+func stageCredentialScript(secretDir, secretPath, linkPath, gid string, payload []byte, keepRefresh bool) string {
+	b64 := base64.StdEncoding.EncodeToString(payload)
+	dirOwner, dirMode, fileMode := "0:"+gid, "750", "640"
+	if keepRefresh {
+		dirOwner, dirMode, fileMode = "1000:1000", "700", "600"
+	}
+	return strings.Join([]string{
+		fmt.Sprintf("printf '%%s' '%s' | base64 -d > %s", b64, secretPath),
+		fmt.Sprintf("chown -R %s %s", dirOwner, secretDir),
+		fmt.Sprintf("chmod %s %s", dirMode, secretDir),
+		fmt.Sprintf("chmod %s %s", fileMode, secretPath),
+		fmt.Sprintf("ln -sf %s %s", secretPath, linkPath),
+		fmt.Sprintf("chown -h 1000:1000 %s", linkPath),
+	}, "\n")
+}
+
 func (a *App) syncAgentCredentialsLocked() error {
 	if err := a.migrateLegacyCredentials(); err != nil {
 		return err
@@ -332,7 +371,8 @@ func (a *App) syncAgentCredentialsLocked() error {
 		}
 	}
 
-	// 2. Refresh if needed & build stripped payloads for VM RAM tmpfs
+	// 2. Refresh if needed & build payloads for VM RAM tmpfs
+	keepRefresh := a.keepRefreshEnabled()
 	var scriptParts []string
 	scriptParts = append(scriptParts, "set -eu", "mkdir -p /run/nook-secrets/codex /run/nook-secrets/agy /home/node/.codex /home/node/.gemini/antigravity-cli")
 
@@ -343,16 +383,17 @@ func (a *App) syncAgentCredentialsLocked() error {
 				return err
 			}
 		}
-		if stripped, _, err := StripCodexRefreshToken(raw); err == nil {
-			b64 := base64.StdEncoding.EncodeToString(stripped)
-			scriptParts = append(scriptParts,
-				fmt.Sprintf("printf '%%s' '%s' | base64 -d > %s", b64, vmSecretCodexPath),
-				fmt.Sprintf("chown -R 0:%s /run/nook-secrets/codex", codexAuthGID),
-				"chmod 750 /run/nook-secrets/codex",
-				fmt.Sprintf("chmod 640 %s", vmSecretCodexPath),
-				fmt.Sprintf("ln -sf %s %s", vmSecretCodexPath, vmCodexAuthPath),
-				fmt.Sprintf("chown -h 1000:1000 %s", vmCodexAuthPath),
-			)
+		payload := raw
+		if !keepRefresh {
+			stripped, _, stripErr := StripCodexRefreshToken(raw)
+			if stripErr == nil {
+				payload = stripped
+			} else {
+				payload = nil
+			}
+		}
+		if payload != nil {
+			scriptParts = append(scriptParts, stageCredentialScript("/run/nook-secrets/codex", vmSecretCodexPath, vmCodexAuthPath, codexAuthGID, payload, keepRefresh))
 		}
 	}
 
@@ -363,16 +404,17 @@ func (a *App) syncAgentCredentialsLocked() error {
 				return err
 			}
 		}
-		if stripped, _, err := StripAgyRefreshToken(raw); err == nil {
-			b64 := base64.StdEncoding.EncodeToString(stripped)
-			scriptParts = append(scriptParts,
-				fmt.Sprintf("printf '%%s' '%s' | base64 -d > %s", b64, vmSecretAgyPath),
-				fmt.Sprintf("chown -R 0:%s /run/nook-secrets/agy", agyAuthGID),
-				"chmod 750 /run/nook-secrets/agy",
-				fmt.Sprintf("chmod 640 %s", vmSecretAgyPath),
-				fmt.Sprintf("ln -sf %s %s", vmSecretAgyPath, vmAgyAuthPath),
-				fmt.Sprintf("chown -h 1000:1000 %s", vmAgyAuthPath),
-			)
+		payload := raw
+		if !keepRefresh {
+			stripped, _, stripErr := StripAgyRefreshToken(raw)
+			if stripErr == nil {
+				payload = stripped
+			} else {
+				payload = nil
+			}
+		}
+		if payload != nil {
+			scriptParts = append(scriptParts, stageCredentialScript("/run/nook-secrets/agy", vmSecretAgyPath, vmAgyAuthPath, agyAuthGID, payload, keepRefresh))
 		}
 	}
 

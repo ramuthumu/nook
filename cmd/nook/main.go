@@ -579,11 +579,28 @@ func (a *App) RunCLI(argv []string) (result error) {
 				if err := a.SyncAgentCredentials(); err != nil {
 					return err
 				}
-				fmt.Fprintln(a.Stdout, "Agent credentials synced to isolated VM RAM (/run/nook-secrets) with refresh tokens stripped.")
+				if a.keepRefreshEnabled() {
+					fmt.Fprintln(a.Stdout, "Agent credentials synced to VM RAM (/run/nook-secrets) with refresh tokens kept for in-VM refresh.")
+				} else {
+					fmt.Fprintln(a.Stdout, "Agent credentials synced to isolated VM RAM (/run/nook-secrets) with refresh tokens stripped.")
+				}
+				return nil
+			}
+			if len(args) >= 1 && args[0] == "keep-refresh" {
+				if len(args) != 2 || (args[1] != "on" && args[1] != "off") {
+					return errors.New("Usage: nook login keep-refresh on|off")
+				}
+				if err := a.setKeepRefresh(args[1] == "on"); err != nil {
+					return err
+				}
+				if err := a.SyncAgentCredentials(); err != nil {
+					return err
+				}
+				fmt.Fprintf(a.Stdout, "In-VM OAuth refresh_token persistence: %s\n", args[1])
 				return nil
 			}
 			if len(args) != 1 || (args[0] != "codex" && args[0] != "agy") {
-				return errors.New("Usage: nook login codex|agy|sync")
+				return errors.New("Usage: nook login codex|agy|sync|keep-refresh on|off")
 			}
 			unlock, err := lockDirectory(a.vaultDir())
 			if err != nil {
@@ -603,6 +620,11 @@ func (a *App) RunCLI(argv []string) (result error) {
 				command = []string{"agy"}
 			}
 		case "shell":
+			if a.keepRefreshEnabled() {
+				if err := a.SyncAgentCredentials(); err != nil {
+					return err
+				}
+			}
 			command = append([]string{"bash"}, args...)
 		case "run", "admin":
 			if cmd == "admin" {

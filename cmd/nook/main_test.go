@@ -2,11 +2,11 @@ package main
 
 import (
 	"bytes"
-
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"os"
-
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -293,6 +293,46 @@ func TestUpdateRunsUnprivileged(t *testing.T) {
 		}
 		if !strings.Contains(call[len(call)-1], tc.want) {
 			t.Fatalf("args %v: expected command to contain %q, got %q", tc.args, tc.want, call[len(call)-1])
+		}
+	}
+}
+
+func TestKeepRefreshStagesReadableTokensWithRefresh(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("NOOK_VAULT_DIR", "")
+	state := t.TempDir()
+	runner := &fakeRunner{
+		outputFn: func(args []string) ([]byte, error) {
+			if len(args) >= 2 && args[0] == "inspect" {
+				return validInspectJSON(nil, "running"), nil
+			}
+			return nil, nil
+		},
+	}
+	app, _, _ := newTestApp(runner)
+	app.StateDir = state
+
+	if err := atomicWrite(filepath.Join(state, "vault", "agy-oauth.json"), []byte(`{"token":{"access_token":"ya29.test","refresh_token":"1//0g-keep-me","token_type":"Bearer","expiry":"2099-01-01T00:00:00Z"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.RunCLI([]string{"login", "keep-refresh", "on"}); err != nil {
+		t.Fatalf("keep-refresh on failed: %v", err)
+	}
+	if !app.keepRefreshEnabled() {
+		t.Fatal("expected keepRefreshEnabled() to be true")
+	}
+	if len(runner.outputCalls) == 0 {
+		t.Fatal("expected SyncAgentCredentials to stage credentials")
+	}
+	script := runner.outputCalls[len(runner.outputCalls)-1][len(runner.outputCalls[len(runner.outputCalls)-1])-1]
+	if !strings.Contains(script, "chown -R 1000:1000 /run/nook-secrets/agy") {
+		t.Fatalf("expected 1000:1000 ownership in %q", script)
+	}
+	if !strings.Contains(script, "1//0g-keep-me") {
+		// Payload is base64-encoded in the script; check decoded or base64 substring.
+		b64 := base64.StdEncoding.EncodeToString([]byte("1//0g-keep-me"))
+		if !strings.Contains(script, "MS8vMGcta2VlcC1tZQ") && !strings.Contains(script, b64[:8]) {
+			t.Fatalf("expected refresh token in staged script")
 		}
 	}
 }
