@@ -13,9 +13,9 @@ RUN curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/install-agy.sh 
     && rm /tmp/install-agy.sh \
     && codex --version && agy --version
 
-COPY entrypoint.sh /usr/local/bin/agent-box-entrypoint
-RUN chmod 755 /usr/local/bin/agent-box-entrypoint
+COPY entrypoint.sh /usr/local/bin/nook-entrypoint
+RUN chmod 755 /usr/local/bin/nook-entrypoint
 ENV HOME=/home/node CODEX_HOME=/home/node/.codex
 USER node
 WORKDIR /workspace
-ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/agent-box-entrypoint"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/nook-entrypoint"]

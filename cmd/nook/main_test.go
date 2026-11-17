@@ -59,7 +59,7 @@ func newTestApp(runner *fakeRunner) (*App, *bytes.Buffer, *bytes.Buffer) {
 	var out, errBuf bytes.Buffer
 	app := &App{
 		Runner:   runner,
-		RootDir:  "/tmp/agent-box",
+		RootDir:  "/tmp/nook",
 		StateDir: os.TempDir() + "/nook-unit-unused",
 		Stdin:    bytes.NewReader(nil),
 		Stdout:   &out,

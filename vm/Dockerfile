@@ -1,5 +1,5 @@
 FROM golang:1.26-bookworm AS go
-FROM agent-box:local
+FROM nook-base:local
 USER root
 COPY --from=go /usr/local/go /usr/local/go
 RUN apt-get update \

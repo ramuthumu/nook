@@ -15,7 +15,7 @@ bin/nook shell
 
 The app bundle includes its CLI and image build resources. You can move it to Applications. The Apple container runtime remains a separately installed prerequisite. The local build is ad-hoc signed, not notarized for public distribution.
 
-See [usage and security boundaries](NOOK.md), [architecture](docs/architecture.md), and the [legacy Agent Box launcher](docs/agent-box.md).
+See [usage and security boundaries](NOOK.md) and [architecture](docs/architecture.md).
 
 ## Development
 

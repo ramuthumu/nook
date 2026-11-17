@@ -425,7 +425,7 @@ func (a *App) RunCLI(argv []string) (result error) {
 		return openCmd.Start()
 
 	case "build":
-		baseArgs := append([]string{"build", "--arch", "arm64", "--tag", "agent-box:local"}, args...)
+		baseArgs := append([]string{"build", "--arch", "arm64", "--tag", "nook-base:local"}, args...)
 		baseArgs = append(baseArgs, a.RootDir)
 		if err := a.Runner.Run(baseArgs, a.Stdin, a.Stdout, a.Stderr); err != nil {
 			return err
