@@ -240,6 +240,36 @@ func TestAgentGroupCompartmentation(t *testing.T) {
 	}
 }
 
+func TestCodexVMNetworkOptIn(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("NOOK_VAULT_DIR", "")
+	runner := &fakeRunner{
+		outputFn: func(args []string) ([]byte, error) {
+			if args[0] == "inspect" {
+				return validInspectJSON(nil, "running"), nil
+			}
+			return nil, nil
+		},
+	}
+	app, _, _ := newTestApp(runner)
+	app.StateDir = t.TempDir()
+	for _, tc := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"codex", "resume", "--last"}, []string{"codex", "resume", "--last"}},
+		{[]string{"codex", "--vm-network", "resume", "--last"}, []string{"codex", "-c", "sandbox_workspace_write.network_access=true", "resume", "--last"}},
+	} {
+		if err := app.RunCLI(tc.args); err != nil {
+			t.Fatal(err)
+		}
+		call := runner.runCalls[len(runner.runCalls)-1]
+		if !slices.Equal(call[len(call)-len(tc.want):], tc.want) {
+			t.Fatalf("launch %v: expected command ending in %v, got %v", tc.args, tc.want, call)
+		}
+	}
+}
+
 func TestUpdateHelpAndValidationDoNotStartVM(t *testing.T) {
 	runner := &fakeRunner{}
 	app, out, _ := newTestApp(runner)

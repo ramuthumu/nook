@@ -32,6 +32,8 @@ That rule covers gateway requests only. In `lan` and `lan+` modes the guest fire
 
 Changing network mode stops active gateway requests before changing VM firewall rules. Launch another `nook shell`, `nook run`, or agent session to restart the gateway afterward. Existing sessions retain the same gateway URL and token. Direct guest connections are governed by the guest firewall.
 
+To run `agy` or another tool that starts a localhost listener from a Codex workspace-write session, launch Codex with `nook codex --vm-network`. This enables sockets in the Codex workspace-write sandbox. Commands in that session can reach destinations allowed by the selected Nook network mode, including the LAN where permitted. Use `nook network internet` if `agy` needs to reach Google and you want to block direct LAN access.
+
 LAN mode allows private-address destinations, not only devices you own. An allowed LAN service could itself relay traffic to the internet. The gateway restricts requests to configured model operations; this does not prevent a configured model service from accessing other systems on its own.
 
 ## Connect model services

@@ -731,7 +731,12 @@ func (a *App) RunCLI(argv []string) (result error) {
 				return err
 			}
 			groupID = codexAuthGID
-			command = append([]string{cmd}, args...)
+			command = []string{cmd}
+			if len(args) > 0 && args[0] == "--vm-network" {
+				command = append(command, "-c", "sandbox_workspace_write.network_access=true")
+				args = args[1:]
+			}
+			command = append(command, args...)
 		case "agy":
 			if err := a.SyncAgentCredentials(); err != nil {
 				return err
