@@ -291,11 +291,19 @@ func (a *App) keepRefreshPath() string {
 }
 
 func (a *App) keepRefreshEnabled() bool {
-	if v := strings.TrimSpace(os.Getenv("NOOK_KEEP_REFRESH")); v == "1" || strings.EqualFold(v, "true") {
-		return true
+	if v := strings.TrimSpace(os.Getenv("NOOK_KEEP_REFRESH")); v != "" {
+		if v == "0" || strings.EqualFold(v, "false") || strings.EqualFold(v, "off") {
+			return false
+		}
+		if v == "1" || strings.EqualFold(v, "true") || strings.EqualFold(v, "on") {
+			return true
+		}
 	}
 	raw, err := os.ReadFile(a.keepRefreshPath())
-	return err == nil && strings.TrimSpace(string(raw)) == "on"
+	if err == nil && strings.TrimSpace(string(raw)) == "off" {
+		return false
+	}
+	return true
 }
 
 func (a *App) setKeepRefresh(on bool) error {

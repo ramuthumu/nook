@@ -331,11 +331,11 @@ func TestKeepRefreshAppliesToAgyOnly(t *testing.T) {
 	if err := atomicWrite(filepath.Join(state, "vault", "codex-auth.json"), futureAuth("rt-codex-rotating")); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.RunCLI([]string{"login", "keep-refresh", "on"}); err != nil {
-		t.Fatalf("keep-refresh on failed: %v", err)
-	}
 	if !app.keepRefreshEnabled() {
-		t.Fatal("expected keepRefreshEnabled() to be true")
+		t.Fatal("expected keepRefreshEnabled() to default to true")
+	}
+	if err := app.RunCLI([]string{"login", "sync"}); err != nil {
+		t.Fatalf("login sync failed: %v", err)
 	}
 	if len(runner.outputCalls) == 0 {
 		t.Fatal("expected SyncAgentCredentials to stage credentials")
@@ -345,7 +345,7 @@ func TestKeepRefreshAppliesToAgyOnly(t *testing.T) {
 	secrets := stagedSecrets(script)
 
 	if !strings.Contains(secrets[vmSecretAgyPath], "1//0g-keep-me") {
-		t.Fatalf("expected agy refresh token to be staged, got %q", secrets[vmSecretAgyPath])
+		t.Fatalf("expected agy refresh token to be staged by default, got %q", secrets[vmSecretAgyPath])
 	}
 	if !strings.Contains(script, "chown -R 1000:1000 /run/nook-secrets/agy") {
 		t.Fatalf("expected agy secrets owned by 1000:1000 in %q", script)
@@ -359,6 +359,29 @@ func TestKeepRefreshAppliesToAgyOnly(t *testing.T) {
 	}
 	if !strings.Contains(script, "chown -R 0:"+codexAuthGID+" /run/nook-secrets/codex") {
 		t.Fatalf("expected codex secrets to stay group-isolated in %q", script)
+	}
+
+	if err := app.RunCLI([]string{"login", "keep-refresh", "off"}); err != nil {
+		t.Fatalf("keep-refresh off failed: %v", err)
+	}
+	if app.keepRefreshEnabled() {
+		t.Fatal("expected keepRefreshEnabled() to be false after keep-refresh off")
+	}
+	last = runner.outputCalls[len(runner.outputCalls)-1]
+	script = last[len(last)-1]
+	secrets = stagedSecrets(script)
+	if strings.Contains(secrets[vmSecretAgyPath], "1//0g-keep-me") {
+		t.Fatalf("expected agy refresh token to be stripped when keep-refresh off, got %q", secrets[vmSecretAgyPath])
+	}
+	if !strings.Contains(script, "chown -R 0:"+agyAuthGID+" /run/nook-secrets/agy") {
+		t.Fatalf("expected agy secrets group-isolated when keep-refresh off in %q", script)
+	}
+
+	if err := app.RunCLI([]string{"login", "keep-refresh", "on"}); err != nil {
+		t.Fatalf("keep-refresh on failed: %v", err)
+	}
+	if !app.keepRefreshEnabled() {
+		t.Fatal("expected keepRefreshEnabled() to be true after keep-refresh on")
 	}
 }
 

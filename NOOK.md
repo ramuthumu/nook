@@ -78,7 +78,7 @@ nook login keep-refresh on|off
 
 These are a separate compatibility path. Refresh tokens are stored in a Mac file vault; access tokens are staged inside the VM and can be read by the corresponding agent. They do **not** provide the same credential isolation as model services. The group permissions restrict direct file access, not a complete boundary between agents sharing a UID and workspace.
 
-`nook login keep-refresh on` stages the agy refresh token in the VM, readable by the `node` user, so `agy` started from `nook shell` can refresh its own access token during long sessions. Any process in the VM can then read that refresh token. Codex tokens are always stripped, because codex refresh tokens rotate on use and an in-VM refresh would invalidate the Mac vault copy. `off` (the default) restores stripped, group-isolated tokens.
+`nook login keep-refresh on` (the default) stages the agy refresh token in the VM, readable by the `node` user, so `agy` started from `nook agy` or `nook shell` can refresh its own access token during long sessions. Any process in the VM can then read that refresh token. Codex tokens are always stripped, because codex refresh tokens rotate on use and an in-VM refresh would invalidate the Mac vault copy. `nook login keep-refresh off` restores stripped, group-isolated agy tokens.
 
 ## Storage and upgrading
 
