@@ -5,7 +5,7 @@ import SwiftUI
 final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate {
     let terminalView: LocalProcessTerminalView
     private let executablePath: String
-    private let arguments: [String]
+    var arguments: [String]
     private var desiredRestartToken: Int = 0
     private var startedRestartToken: Int = -1
     private var metalConfigured: Bool = false
@@ -254,6 +254,7 @@ struct NookTerminalRepresentable: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NookTerminalContainerView, context: Context) {
+        nsView.arguments = arguments
         nsView.onZoomIn = onZoomIn
         nsView.onZoomOut = onZoomOut
         nsView.onResetZoom = onResetZoom

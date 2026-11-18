@@ -397,6 +397,7 @@ final class NookViewModel: ObservableObject {
     @Published var selectedThemeID: String
     @Published var activeTheme: NookTerminalTheme
     @Published var availableGhosttyThemes: [String] = []
+    @Published var codexVMNetwork: Bool
 
     let nookBinaryPath: String
     private var timer: Timer?
@@ -404,6 +405,7 @@ final class NookViewModel: ObservableObject {
     init() {
         let savedThemeID = UserDefaults.standard.string(forKey: "nook.theme") ?? "auto"
         self.selectedThemeID = savedThemeID
+        self.codexVMNetwork = UserDefaults.standard.object(forKey: "nook.codexVMNetwork") as? Bool ?? true
         let initial = GhosttyThemeLoader.loadTheme(selectionID: savedThemeID)
         self.activeTheme = initial.theme
         if let ghosttyFontSize = initial.fontSize {
@@ -550,6 +552,22 @@ final class NookViewModel: ObservableObject {
 
     func reloadGhosttyConfig() {
         selectTheme("auto")
+    }
+
+    func arguments(for tab: NookTab) -> [String] {
+        if tab == .codex && codexVMNetwork {
+            return ["codex", "--vm-network"]
+        }
+        return [tab.rawValue]
+    }
+
+    func toggleCodexVMNetwork() {
+        codexVMNetwork.toggle()
+        UserDefaults.standard.set(codexVMNetwork, forKey: "nook.codexVMNetwork")
+        statusBanner = codexVMNetwork
+            ? "Codex VM network enabled (restarting Codex tab)"
+            : "Codex VM network disabled (restarting Codex tab)"
+        restartToken[.codex, default: 0] += 1
     }
 
     func promptImport() {

@@ -14,7 +14,7 @@ struct NookMainView: View {
                 ForEach(NookTab.allCases) { tab in
                     NookTerminalRepresentable(
                         executablePath: vm.nookBinaryPath,
-                        arguments: [tab.rawValue],
+                        arguments: vm.arguments(for: tab),
                         restartToken: vm.restartToken[tab, default: 0],
                         isSelected: vm.selectedTab == tab,
                         fontSize: vm.fontSize,
@@ -201,6 +201,16 @@ struct NookMainView: View {
                 }
             }
         }
+        Divider()
+        Button {
+            vm.toggleCodexVMNetwork()
+        } label: {
+            if vm.codexVMNetwork {
+                Label("Codex VM Network", systemImage: "checkmark")
+            } else {
+                Text("Codex VM Network")
+            }
+        }
     }
 
     private var footerBar: some View {
@@ -342,6 +352,10 @@ struct NookDesktopApp: App {
                             Button(name) { vm.selectTheme(name) }
                         }
                     }
+                }
+                Divider()
+                Button(vm.codexVMNetwork ? "Disable Codex VM Network" : "Enable Codex VM Network") {
+                    vm.toggleCodexVMNetwork()
                 }
             }
         }
