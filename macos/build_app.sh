@@ -68,3 +68,14 @@ EOF
 
 codesign --force --deep --sign - "$APP_DIR"
 echo "Built $APP_DIR"
+
+if [ -f "$HOME/.local/bin/nook" ] && [ ! -L "$HOME/.local/bin/nook" ]; then
+    cp "$ROOT/bin/nook" "$HOME/.local/bin/nook"
+    echo "Updated $HOME/.local/bin/nook"
+fi
+
+if [ -d "/Applications/Nook.app" ] && [ -w "/Applications" ] && [ -w "/Applications/Nook.app" ]; then
+    rm -rf "/Applications/Nook.app"
+    cp -R "$APP_DIR" "/Applications/Nook.app"
+    echo "Updated /Applications/Nook.app"
+fi
