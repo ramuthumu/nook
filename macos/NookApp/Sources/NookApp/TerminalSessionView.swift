@@ -12,6 +12,8 @@ final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate 
     private var hasLaidOut: Bool = false
     private var currentFontSize: CGFloat = 13.0
     private var appliedTheme: NookTerminalTheme?
+    private var pendingRestartAfterTermination: Bool = false
+    private var terminateObserver: NSObjectProtocol?
     var onZoomIn: (() -> Void)?
     var onZoomOut: (() -> Void)?
     var onResetZoom: (() -> Void)?
@@ -31,6 +33,25 @@ final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate 
         self.terminalView = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
         setupTerminal()
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            if self.terminalView.process.running {
+                self.terminalView.terminate()
+            }
+        }
+    }
+
+    deinit {
+        if let terminateObserver {
+            NotificationCenter.default.removeObserver(terminateObserver)
+        }
+        if terminalView.process.running {
+            terminalView.terminate()
+        }
     }
 
     @available(*, unavailable)
@@ -160,6 +181,14 @@ final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate 
               desiredRestartToken != startedRestartToken else {
             return
         }
+        if terminalView.process.running || terminalView.process.windingDown {
+            if !pendingRestartAfterTermination {
+                pendingRestartAfterTermination = true
+                terminalView.terminate()
+            }
+            return
+        }
+        pendingRestartAfterTermination = false
         startedRestartToken = desiredRestartToken
         let env = [
             "TERM=xterm-256color",
@@ -191,6 +220,11 @@ final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate 
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
 
     func processTerminated(source: TerminalView, exitCode: Int32?) {
+        if pendingRestartAfterTermination {
+            pendingRestartAfterTermination = false
+            startIfReady()
+            return
+        }
         let codeText = exitCode.map { " (exit code \($0))" } ?? ""
         source.feed(text: "\r\n\u{001B}[33m[Nook session ended\(codeText). Click ↻ in the toolbar to restart.]\u{001B}[0m\r\n")
     }

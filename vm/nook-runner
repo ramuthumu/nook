@@ -3,7 +3,7 @@ if [ -t 0 ]; then
     if [ -n "$LINES" ] && [ -n "$COLUMNS" ]; then
         stty rows "$LINES" cols "$COLUMNS" 2>/dev/null || true
     fi
-    stty iutf8 2>/dev/null || true
+    stty iutf8 hupcl 2>/dev/null || true
 fi
 unset LINES COLUMNS
 exec "$@"

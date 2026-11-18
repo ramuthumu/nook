@@ -80,6 +80,17 @@ func extractNookTTY(args []string) string {
 	return ""
 }
 
+func cleanupGuestTTY(ttyID string) {
+	if ttyID == "" {
+		return
+	}
+	_ = exec.Command(
+		containerExecutable(), "exec", "--user", "1000:1000", containerName,
+		"sh", "-c", `pts=$(cat "$1" 2>/dev/null); rm -f -- "$1"; [ -n "$pts" ] && pkill -HUP -t "${pts#/dev/}" 2>/dev/null || true`,
+		"nook", "/tmp/nook-tty-"+ttyID,
+	).Run()
+}
+
 func (ContainerRunner) Run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	cmd := exec.Command(containerExecutable(), args...)
 	cmd.Stdin = stdin
@@ -93,8 +104,19 @@ func (ContainerRunner) Run(args []string, stdin io.Reader, stdout, stderr io.Wri
 	sigCh := make(chan os.Signal, 4)
 	signal.Notify(sigCh, syscall.SIGWINCH)
 	defer signal.Stop(sigCh)
+	termCh := make(chan os.Signal, 2)
+	if ttyID != "" {
+		signal.Notify(termCh, syscall.SIGHUP, syscall.SIGTERM)
+		defer signal.Stop(termCh)
+	}
 	if err := cmd.Start(); err != nil {
 		return err
+	}
+	var cleanupOnce sync.Once
+	runCleanup := func() {
+		cleanupOnce.Do(func() {
+			cleanupGuestTTY(ttyID)
+		})
 	}
 	done := make(chan struct{})
 	var wg sync.WaitGroup
@@ -112,6 +134,11 @@ func (ContainerRunner) Run(args []string, stdin io.Reader, stdout, stderr io.Wri
 			select {
 			case <-done:
 				return
+			case <-termCh:
+				runCleanup()
+				if cmd.Process != nil {
+					_ = cmd.Process.Signal(syscall.SIGTERM)
+				}
 			case <-sigCh:
 				if cmd.Process != nil {
 					_ = cmd.Process.Signal(syscall.SIGWINCH)
@@ -144,9 +171,7 @@ func (ContainerRunner) Run(args []string, stdin io.Reader, stdout, stderr io.Wri
 	err := cmd.Wait()
 	close(done)
 	wg.Wait()
-	if ttyID != "" {
-		_ = exec.Command(containerExecutable(), "exec", "--user", "1000:1000", containerName, "rm", "-f", "/tmp/nook-tty-"+ttyID).Run()
-	}
+	runCleanup()
 	return err
 }
 
@@ -326,7 +351,7 @@ func (a *App) BuildExecArgsWithOptions(command []string, directory string, root 
 		args = append(args, "setpriv", "--no-new-privs")
 	}
 	if isTTY {
-		args = append(args, "sh", "-c", `if [ -t 0 ]; then if [ -n "$NOOK_TTY" ]; then tty > "/tmp/nook-tty-$NOOK_TTY" 2>/dev/null || true; fi; if [ -n "$LINES" ] && [ -n "$COLUMNS" ]; then stty rows "$LINES" cols "$COLUMNS" 2>/dev/null || true; fi; stty iutf8 2>/dev/null || true; fi; unset LINES COLUMNS NOOK_TTY; exec "$@"`, "nook-runner")
+		args = append(args, "sh", "-c", `if [ -t 0 ]; then if [ -n "$NOOK_TTY" ]; then tty > "/tmp/nook-tty-$NOOK_TTY" 2>/dev/null || true; fi; if [ -n "$LINES" ] && [ -n "$COLUMNS" ]; then stty rows "$LINES" cols "$COLUMNS" 2>/dev/null || true; fi; stty iutf8 hupcl 2>/dev/null || true; fi; unset LINES COLUMNS NOOK_TTY; exec "$@"`, "nook-runner")
 	}
 	args = append(args, command...)
 	return args
