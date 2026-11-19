@@ -86,7 +86,7 @@ func cleanupGuestTTY(ttyID string) {
 	}
 	_ = exec.Command(
 		containerExecutable(), "exec", "--user", "1000:1000", containerName,
-		"sh", "-c", `pts=$(cat "$1" 2>/dev/null); rm -f -- "$1"; [ -n "$pts" ] && pkill -HUP -t "${pts#/dev/}" 2>/dev/null || true`,
+		"sh", "-c", `pts=$(cat "$1" 2>/dev/null); rm -f -- "$1"; [ -n "$pts" ] && { pkill -TERM -t "${pts#/dev/}" 2>/dev/null; pkill -HUP -t "${pts#/dev/}" 2>/dev/null; } || true`,
 		"nook", "/tmp/nook-tty-"+ttyID,
 	).Run()
 }
@@ -740,6 +740,9 @@ func (a *App) RunCLI(argv []string) (result error) {
 		case "agy":
 			if err := a.SyncAgentCredentials(); err != nil {
 				return err
+			}
+			if len(args) == 0 && a.IsTTY != nil && a.IsTTY() {
+				_, _ = a.Execute([]string{"sh", "-c", `pkill -TERM -x agy 2>/dev/null && sleep 0.2; pkill -KILL -x agy 2>/dev/null || true`}, defaultDir, false, true)
 			}
 			groupID = agyAuthGID
 			command = append([]string{cmd}, args...)
