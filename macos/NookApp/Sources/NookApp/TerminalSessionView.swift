@@ -8,7 +8,6 @@ final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate 
     var arguments: [String]
     private var desiredRestartToken: Int = 0
     private var startedRestartToken: Int = -1
-    private var metalConfigured: Bool = false
     private var hasLaidOut: Bool = false
     private var terminalUpdateScheduled = false
     private var terminalNeedsFocus = false
@@ -215,10 +214,6 @@ final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate 
         }
         pendingRestartAfterTermination = false
         startedRestartToken = desiredRestartToken
-        if !metalConfigured {
-            metalConfigured = true
-            try? terminalView.setUseMetal(true)
-        }
         let env = [
             "TERM=xterm-256color",
             "COLORTERM=truecolor",
