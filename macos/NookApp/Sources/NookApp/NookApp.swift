@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 
 struct NookMainView: View {
     @ObservedObject var vm: NookViewModel
+    @AppStorage("nook.terminalMouseReporting") private var terminalMouseReporting = true
+    @State private var openedTabs: Set<NookTab> = []
     @State private var isDropTargeted = false
 
     var body: some View {
@@ -11,20 +13,22 @@ struct NookMainView: View {
             headerBar
             Divider()
             ZStack {
-                ForEach(NookTab.allCases) { tab in
+                ForEach(NookTab.allCases.filter { openedTabs.contains($0) || vm.selectedTab == $0 }) { tab in
                     NookTerminalRepresentable(
                         executablePath: vm.nookBinaryPath,
                         arguments: vm.arguments(for: tab),
                         restartToken: vm.restartToken[tab, default: 0],
                         isSelected: vm.selectedTab == tab,
+                        mouseReporting: terminalMouseReporting,
                         fontSize: vm.fontSize,
                         theme: vm.activeTheme,
                         onZoomIn: { vm.zoomIn() },
                         onZoomOut: { vm.zoomOut() },
                         onResetZoom: { vm.resetZoom() }
                     )
-                    .opacity(vm.selectedTab == tab ? 1.0 : 0.0)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .allowsHitTesting(vm.selectedTab == tab)
+                    .accessibilityHidden(vm.selectedTab != tab)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -32,6 +36,9 @@ struct NookMainView: View {
             footerBar
         }
         .background(Color(nsColor: vm.activeTheme.backgroundColor))
+        .onChange(of: vm.selectedTab, initial: true) { _, tab in
+            openedTabs.insert(tab)
+        }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             guard let first = providers.first else { return false }
             _ = first.loadObject(ofClass: URL.self) { url, _ in
@@ -327,6 +334,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct NookDesktopApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @StateObject private var vm = NookViewModel()
+    @AppStorage("nook.terminalMouseReporting") private var terminalMouseReporting = true
 
     var body: some Scene {
         WindowGroup("Nook — Isolated Agent Environment") {
@@ -345,6 +353,10 @@ struct NookDesktopApp: App {
                 Button("Actual Size") { vm.resetZoom() }
                     .keyboardShortcut("0", modifiers: .command)
             }
+            CommandMenu("Terminal") {
+                Toggle("Send Mouse Events to Terminal Apps", isOn: $terminalMouseReporting)
+                    .help("Turn off to drag and select text. Hold Shift while dragging to select with mouse reporting enabled.")
+            }
             CommandMenu("Theme") {
                 Button("Auto (Ghostty Config)") { vm.selectTheme("auto") }
                 Button("Reload Ghostty Config") { vm.reloadGhosttyConfig() }
@@ -359,10 +371,6 @@ struct NookDesktopApp: App {
                             Button(name) { vm.selectTheme(name) }
                         }
                     }
-                }
-                Divider()
-                Button(vm.codexVMNetwork ? "Disable Codex VM Network" : "Enable Codex VM Network") {
-                    vm.toggleCodexVMNetwork()
                 }
             }
         }

@@ -10,6 +10,8 @@ final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate 
     private var startedRestartToken: Int = -1
     private var metalConfigured: Bool = false
     private var hasLaidOut: Bool = false
+    private var terminalUpdateScheduled = false
+    private var terminalNeedsFocus = false
     private var currentFontSize: CGFloat = 13.0
     private var appliedTheme: NookTerminalTheme?
     private var pendingRestartAfterTermination: Bool = false
@@ -22,8 +24,7 @@ final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate 
             guard isTabSelected != oldValue else { return }
             isHidden = !isTabSelected
             if isTabSelected {
-                startIfReady()
-                focusTerminal()
+                scheduleTerminalUpdate(focus: true)
             }
         }
     }
@@ -123,20 +124,38 @@ final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate 
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        startIfReady()
-        focusTerminal()
+        scheduleTerminalUpdate(focus: true)
     }
 
     override func layout() {
         super.layout()
         hasLaidOut = true
-        startIfReady()
+        scheduleTerminalUpdate()
     }
 
     func setRestartToken(_ token: Int) {
         guard token != desiredRestartToken else { return }
         desiredRestartToken = token
-        startIfReady()
+        scheduleTerminalUpdate()
+    }
+
+    private func scheduleTerminalUpdate(focus: Bool = false) {
+        guard isTabSelected, window != nil else { return }
+        terminalNeedsFocus = terminalNeedsFocus || focus
+        guard !terminalUpdateScheduled,
+              terminalNeedsFocus || desiredRestartToken != startedRestartToken else { return }
+        terminalUpdateScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.terminalUpdateScheduled = false
+            let shouldFocus = self.terminalNeedsFocus
+            self.terminalNeedsFocus = false
+            guard self.isTabSelected else { return }
+            if shouldFocus {
+                self.focusTerminal()
+            }
+            self.startIfReady()
+        }
     }
 
     func setFontSize(_ size: CGFloat) {
@@ -152,6 +171,12 @@ final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate 
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function])
         if mods == .command || mods == [.command, .shift] {
             switch event.charactersIgnoringModifiers {
+            case "c" where mods == .command && window?.firstResponder === terminalView:
+                terminalView.copy(self)
+                return true
+            case "v" where mods == .command && window?.firstResponder === terminalView:
+                terminalView.paste(self)
+                return true
             case "+", "=":
                 onZoomIn?()
                 return true
@@ -226,7 +251,7 @@ final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate 
     func processTerminated(source: TerminalView, exitCode: Int32?) {
         if pendingRestartAfterTermination {
             pendingRestartAfterTermination = false
-            startIfReady()
+            scheduleTerminalUpdate()
             return
         }
         let codeText = exitCode.map { " (exit code \($0))" } ?? ""
@@ -239,6 +264,7 @@ struct NookTerminalRepresentable: NSViewRepresentable {
     let arguments: [String]
     let restartToken: Int
     let isSelected: Bool
+    let mouseReporting: Bool
     let fontSize: CGFloat
     let theme: NookTerminalTheme
     let onZoomIn: () -> Void
@@ -247,6 +273,7 @@ struct NookTerminalRepresentable: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NookTerminalContainerView {
         let view = NookTerminalContainerView(executablePath: executablePath, arguments: arguments)
+        view.terminalView.allowMouseReporting = mouseReporting
         view.onZoomIn = onZoomIn
         view.onZoomOut = onZoomOut
         view.onResetZoom = onResetZoom
@@ -259,6 +286,9 @@ struct NookTerminalRepresentable: NSViewRepresentable {
 
     func updateNSView(_ nsView: NookTerminalContainerView, context: Context) {
         nsView.arguments = arguments
+        if nsView.terminalView.allowMouseReporting != mouseReporting {
+            nsView.terminalView.allowMouseReporting = mouseReporting
+        }
         nsView.onZoomIn = onZoomIn
         nsView.onZoomOut = onZoomOut
         nsView.onResetZoom = onResetZoom
