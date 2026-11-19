@@ -75,7 +75,9 @@ struct NookMainView: View {
             HStack(spacing: 4) {
                 ForEach(NookTab.allCases) { tab in
                     Button {
-                        vm.selectedTab = tab
+                        if vm.selectedTab != tab {
+                            vm.selectedTab = tab
+                        }
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: tab.icon)
@@ -106,9 +108,24 @@ struct NookMainView: View {
             Spacer()
 
             HStack(spacing: 6) {
-                Image(systemName: networkIcon)
-                    .foregroundStyle(.secondary)
-                    .font(.system(size: 12))
+                Menu {
+                    Toggle("Codex VM Network", isOn: Binding(
+                        get: { vm.codexVMNetwork },
+                        set: { enabled in
+                            if enabled != vm.codexVMNetwork {
+                                vm.toggleCodexVMNetwork()
+                            }
+                        }
+                    ))
+                } label: {
+                    Label("Network Options", systemImage: networkIcon)
+                        .labelStyle(.iconOnly)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .controlSize(.small)
+                .disabled(vm.isBusy)
+                .help("Network options. Changing Codex VM Network restarts the Codex tab.")
                 Picker("Network", selection: Binding(
                     get: { vm.networkMode },
                     set: { vm.setNetworkMode($0) }
@@ -199,16 +216,6 @@ struct NookMainView: View {
                         }
                     }
                 }
-            }
-        }
-        Divider()
-        Button {
-            vm.toggleCodexVMNetwork()
-        } label: {
-            if vm.codexVMNetwork {
-                Label("Codex VM Network", systemImage: "checkmark")
-            } else {
-                Text("Codex VM Network")
             }
         }
     }

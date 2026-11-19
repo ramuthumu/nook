@@ -19,6 +19,7 @@ final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate 
     var onResetZoom: (() -> Void)?
     var isTabSelected: Bool = false {
         didSet {
+            guard isTabSelected != oldValue else { return }
             isHidden = !isTabSelected
             if isTabSelected {
                 startIfReady()
@@ -33,6 +34,7 @@ final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate 
         self.terminalView = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
         setupTerminal()
+        isHidden = true
         terminateObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification,
             object: nil,
@@ -121,11 +123,8 @@ final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate 
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil && !metalConfigured {
-            metalConfigured = true
-            try? terminalView.setUseMetal(true)
-        }
         startIfReady()
+        focusTerminal()
     }
 
     override func layout() {
@@ -135,6 +134,7 @@ final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate 
     }
 
     func setRestartToken(_ token: Int) {
+        guard token != desiredRestartToken else { return }
         desiredRestartToken = token
         startIfReady()
     }
@@ -190,6 +190,10 @@ final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate 
         }
         pendingRestartAfterTermination = false
         startedRestartToken = desiredRestartToken
+        if !metalConfigured {
+            metalConfigured = true
+            try? terminalView.setUseMetal(true)
+        }
         let env = [
             "TERM=xterm-256color",
             "COLORTERM=truecolor",
