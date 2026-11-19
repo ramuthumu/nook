@@ -12,11 +12,12 @@ nook create                # creates a new VM; refuses to overwrite one
 nook shell
 nook --dir /home/node/repos/my-project codex
 nook --dir /home/node/repos/my-project agy
+nook pi
 nook agy --reset           # kills and recreates the persistent tmux session
 nook stop
 ```
 
-Clone repositories inside `~/repos`. Interactive `nook shell`, `nook codex`, and `nook agy` sessions automatically attach to persistent `tmux` sessions (`nook-shell`, `nook-codex`, `nook-agy`) so closing a window detaches instead of spawning duplicate sessions; pass `--reset` (or click `↻` in `Nook.app`) to start a fresh session. `nook build` never replaces an existing VM or updates its installed tools. `nook admin COMMAND` explicitly runs as guest root and can change the VM's security settings. Guest root is outside the firewall threat boundary.
+Clone repositories inside `~/repos`. Interactive `nook shell`, `nook codex`, `nook agy`, and `nook pi` sessions automatically attach to persistent `tmux` sessions (`nook-shell`, `nook-codex`, `nook-agy`, `nook-pi`) so closing a window detaches instead of spawning duplicate sessions; pass `--reset` (or click `↻` in `Nook.app`) to start a fresh session. `nook build` never replaces an existing VM or updates its installed tools. `nook admin COMMAND` explicitly runs as guest root and can change the VM's security settings. Guest root is outside the firewall threat boundary.
 
 ## Network modes
 
@@ -69,6 +70,12 @@ Supported operations include OpenAI-compatible models, chat/completions, complet
 One host gateway serves concurrent sessions at `192.168.64.1:47621`. This version requires that Apple container gateway address. It binds only that interface and requires the workspace token. There is no general HTTP proxy and no custom TLS CA installation. `nook gateway stop` stops it; the next session starts it on demand.
 
 All sessions in this one VM share service permissions. An agent can use authorized services and spend their API allowance. Provider responses are trusted; Nook does not promise to remove a credential deliberately echoed by an upstream service. Use scoped provider credentials and provider-side spending limits.
+
+## Sign in to Pi with ChatGPT
+
+Run `nook update pi` if Pi is missing or needs an update. With internet access enabled, run `nook login pi`, open the link Pi displays in your Mac browser, and enter the device code there. Then run `nook pi` or open the Pi tab in Nook.app.
+
+Pi keeps its login in its guest credential store (by default `~/.pi/agent/auth.json`). A Pi Durable runner in the same VM can use that store through Pi's credential-store API with the `openai-codex` provider. Pi Durable is a library and needs its own runner.
 
 ## Existing OAuth logins
 

@@ -34,6 +34,7 @@ enum NookNetworkMode: String, CaseIterable, Identifiable {
 enum NookTab: String, CaseIterable, Identifiable {
     case codex = "codex"
     case agy = "agy"
+    case pi = "pi"
     case shell = "shell"
 
     var id: String { rawValue }
@@ -42,6 +43,7 @@ enum NookTab: String, CaseIterable, Identifiable {
         switch self {
         case .codex: return "Codex"
         case .agy: return "Antigravity"
+        case .pi: return "Pi"
         case .shell: return "Shell"
         }
     }
@@ -50,6 +52,7 @@ enum NookTab: String, CaseIterable, Identifiable {
         switch self {
         case .codex: return "sparkles"
         case .agy: return "bolt.horizontal.circle"
+        case .pi: return "chevron.left.forwardslash.chevron.right"
         case .shell: return "terminal"
         }
     }
@@ -391,7 +394,7 @@ final class NookViewModel: ObservableObject {
     @Published var isBusy: Bool = false
     @Published var statusBanner: String = "No host folders or SSH agent shared"
     @Published var selectedTab: NookTab = .codex
-    @Published var restartToken: [NookTab: Int] = [.codex: 0, .agy: 0, .shell: 0]
+    @Published var restartToken: [NookTab: Int] = [:]
     @Published var showExportSheet: Bool = false
     @Published var fontSize: CGFloat = 13.0
     @Published var selectedThemeID: String

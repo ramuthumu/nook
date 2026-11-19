@@ -270,6 +270,37 @@ func TestCodexVMNetworkOptIn(t *testing.T) {
 	}
 }
 
+func TestPiLaunchAndDeviceLogin(t *testing.T) {
+	runner := &fakeRunner{
+		outputFn: func(args []string) ([]byte, error) {
+			if args[0] == "inspect" {
+				return validInspectJSON(nil, "running"), nil
+			}
+			return nil, nil
+		},
+	}
+	app, _, _ := newTestApp(runner)
+	app.StateDir = t.TempDir()
+	for _, tc := range []struct {
+		args []string
+		tty  bool
+		want []string
+	}{
+		{[]string{"pi", "--version"}, false, []string{"pi", "--version"}},
+		{[]string{"pi", "--reset"}, true, []string{"nook-tmux", "1", "nook-pi", defaultDir, "pi"}},
+		{[]string{"login", "pi"}, true, []string{"pi", "auth", "login", "openai-codex", "--no-browser"}},
+	} {
+		app.IsTTY = func() bool { return tc.tty }
+		if err := app.RunCLI(tc.args); err != nil {
+			t.Fatal(err)
+		}
+		call := runner.runCalls[len(runner.runCalls)-1]
+		if len(call) < len(tc.want) || !slices.Equal(call[len(call)-len(tc.want):], tc.want) {
+			t.Fatalf("launch %v: expected command ending in %v, got %v", tc.args, tc.want, call)
+		}
+	}
+}
+
 func TestUpdateHelpAndValidationDoNotStartVM(t *testing.T) {
 	runner := &fakeRunner{}
 	app, out, _ := newTestApp(runner)

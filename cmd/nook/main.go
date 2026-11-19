@@ -470,18 +470,18 @@ func (a *App) RunCLI(argv []string) (result error) {
 			dir = strings.TrimPrefix(rest[0], "--dir=")
 			rest = rest[1:]
 		case rest[0] == "-h" || rest[0] == "--help":
-			fmt.Fprintln(a.Stdout, "Usage: nook [--dir PATH] {build,create,start,shell,codex,agy,login,service,doctor,run,admin,network,update,status,stop,import,export} ...")
+			fmt.Fprintln(a.Stdout, "Usage: nook [--dir PATH] {build,create,start,shell,codex,agy,pi,login,service,doctor,run,admin,network,update,status,stop,import,export} ...")
 			return nil
 		default:
 			return fmt.Errorf("unknown flag: %s", rest[0])
 		}
 	}
 	if len(rest) == 0 {
-		return errors.New("Usage: nook [--dir PATH] {build,create,start,shell,codex,agy,login,service,doctor,run,admin,network,update,status,stop,import,export} ...")
+		return errors.New("Usage: nook [--dir PATH] {build,create,start,shell,codex,agy,pi,login,service,doctor,run,admin,network,update,status,stop,import,export} ...")
 	}
 	cmd := rest[0]
 	args := rest[1:]
-	validCmds := []string{"build", "create", "start", "app", "shell", "codex", "agy", "login", "secret", "run", "admin", "network", "update", "status", "stop", "import", "export", "service", "gateway", "doctor"}
+	validCmds := []string{"build", "create", "start", "app", "shell", "codex", "agy", "pi", "login", "secret", "run", "admin", "network", "update", "status", "stop", "import", "export", "service", "gateway", "doctor"}
 	if !slices.Contains(validCmds, cmd) {
 		return fmt.Errorf("unknown command: %s", cmd)
 	}
@@ -694,8 +694,12 @@ func (a *App) RunCLI(argv []string) (result error) {
 				fmt.Fprintf(a.Stdout, "In-VM agy refresh_token persistence: %s (codex tokens are always stripped)\n", args[1])
 				return nil
 			}
+			if len(args) == 1 && args[0] == "pi" {
+				command = []string{"pi", "auth", "login", "openai-codex", "--no-browser"}
+				break
+			}
 			if len(args) != 1 || (args[0] != "codex" && args[0] != "agy") {
-				return errors.New("Usage: nook login codex|agy|sync|keep-refresh on|off")
+				return errors.New("Usage: nook login codex|agy|pi|sync|keep-refresh on|off")
 			}
 			unlock, err := lockDirectory(a.vaultDir())
 			if err != nil {
@@ -771,6 +775,8 @@ func (a *App) RunCLI(argv []string) (result error) {
 				return err
 			}
 			groupID = agyAuthGID
+			fallthrough
+		case "pi":
 			reset := false
 			if len(args) > 0 && args[0] == "--reset" {
 				reset = true
@@ -778,7 +784,7 @@ func (a *App) RunCLI(argv []string) (result error) {
 			}
 			command = append([]string{cmd}, args...)
 			if len(args) == 0 && a.IsTTY != nil && a.IsTTY() {
-				command = wrapInTmux("nook-agy", reset, dir, command)
+				command = wrapInTmux("nook-"+cmd, reset, dir, command)
 			}
 		default:
 			command = append([]string{cmd}, args...)
