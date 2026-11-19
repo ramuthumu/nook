@@ -401,6 +401,7 @@ final class NookViewModel: ObservableObject {
 
     let nookBinaryPath: String
     private var timer: Timer?
+    private var pendingResetTabs: Set<NookTab> = []
 
     init() {
         let savedThemeID = UserDefaults.standard.string(forKey: "nook.theme") ?? "auto"
@@ -523,6 +524,7 @@ final class NookViewModel: ObservableObject {
     }
 
     func restartCurrentTab() {
+        pendingResetTabs.insert(selectedTab)
         restartToken[selectedTab, default: 0] += 1
     }
 
@@ -555,10 +557,14 @@ final class NookViewModel: ObservableObject {
     }
 
     func arguments(for tab: NookTab) -> [String] {
-        if tab == .codex && codexVMNetwork {
-            return ["codex", "--vm-network"]
+        var args = [tab.rawValue]
+        if pendingResetTabs.contains(tab) || restartToken[tab, default: 0] > 0 {
+            args.append("--reset")
         }
-        return [tab.rawValue]
+        if tab == .codex && codexVMNetwork {
+            args.append("--vm-network")
+        }
+        return args
     }
 
     func toggleCodexVMNetwork() {
@@ -567,6 +573,7 @@ final class NookViewModel: ObservableObject {
         statusBanner = codexVMNetwork
             ? "Codex VM network enabled (restarting Codex tab)"
             : "Codex VM network disabled (restarting Codex tab)"
+        pendingResetTabs.insert(.codex)
         restartToken[.codex, default: 0] += 1
     }
 

@@ -450,3 +450,78 @@ func TestTTYExecSetsNookTTYAndUnsetsStaticDimensions(t *testing.T) {
 		t.Fatalf("expected original command preserved at tail, got %v", args)
 	}
 }
+
+func TestInteractiveSessionsUseTmuxAndResetFlag(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("NOOK_VAULT_DIR", "")
+
+	newRunningApp := func(isTTY bool) (*App, *fakeRunner) {
+		runner := &fakeRunner{
+			outputFn: func(args []string) ([]byte, error) {
+				if len(args) > 0 && args[0] == "inspect" {
+					return validInspectJSON(nil, "running"), nil
+				}
+				return nil, nil
+			},
+		}
+		app, _, _ := newTestApp(runner)
+		app.StateDir = t.TempDir()
+		app.IsTTY = func() bool { return isTTY }
+		return app, runner
+	}
+
+	// Interactive TTY sessions wrap in dedicated tmux sessions.
+	for _, tc := range []struct {
+		argv        []string
+		wantSession string
+		wantReset   string
+		wantTail    []string
+	}{
+		{[]string{"shell"}, "nook-shell", "0", []string{"bash"}},
+		{[]string{"agy"}, "nook-agy", "0", []string{"agy"}},
+		{[]string{"agy", "--reset"}, "nook-agy", "1", []string{"agy"}},
+		{[]string{"codex"}, "nook-codex", "0", []string{"codex"}},
+		{[]string{"codex", "--reset", "--vm-network"}, "nook-codex", "1", []string{"codex", "-c", "sandbox_workspace_write.network_access=true"}},
+		{[]string{"codex", "--vm-network", "--reset"}, "nook-codex", "1", []string{"codex", "-c", "sandbox_workspace_write.network_access=true"}},
+	} {
+		app, runner := newRunningApp(true)
+		if err := app.RunCLI(tc.argv); err != nil {
+			t.Fatalf("%v failed: %v", tc.argv, err)
+		}
+		call := runner.runCalls[len(runner.runCalls)-1]
+		joined := strings.Join(call, " ")
+		if !strings.Contains(joined, "new-session -A -s") || !strings.Contains(joined, tc.wantSession) {
+			t.Fatalf("%v: expected tmux session %s in %v", tc.argv, tc.wantSession, call)
+		}
+		// Check resetArg ("0" or "1") followed by session name and defaultDir right before tail command.
+		tailStart := len(call) - len(tc.wantTail)
+		if !slices.Equal(call[tailStart:], tc.wantTail) {
+			t.Fatalf("%v: expected tail %v, got %v", tc.argv, tc.wantTail, call[tailStart:])
+		}
+		if call[tailStart-3] != tc.wantReset || call[tailStart-2] != tc.wantSession {
+			t.Fatalf("%v: expected reset=%s session=%s before dir/tail, got %v", tc.argv, tc.wantReset, tc.wantSession, call)
+		}
+	}
+
+	// Subcommands and non-TTY invocations run directly without tmux.
+	for _, tc := range []struct {
+		isTTY    bool
+		argv     []string
+		wantTail []string
+	}{
+		{true, []string{"codex", "resume", "--last"}, []string{"codex", "resume", "--last"}},
+		{false, []string{"agy"}, []string{"agy"}},
+	} {
+		app, runner := newRunningApp(tc.isTTY)
+		if err := app.RunCLI(tc.argv); err != nil {
+			t.Fatalf("%v failed: %v", tc.argv, err)
+		}
+		call := runner.runCalls[len(runner.runCalls)-1]
+		if strings.Contains(strings.Join(call, " "), "new-session") {
+			t.Fatalf("%v (tty=%v): expected no tmux wrapper, got %v", tc.argv, tc.isTTY, call)
+		}
+		if !slices.Equal(call[len(call)-len(tc.wantTail):], tc.wantTail) {
+			t.Fatalf("%v: expected tail %v, got %v", tc.argv, tc.wantTail, call)
+		}
+	}
+}

@@ -86,9 +86,19 @@ func cleanupGuestTTY(ttyID string) {
 	}
 	_ = exec.Command(
 		containerExecutable(), "exec", "--user", "1000:1000", containerName,
-		"sh", "-c", `pts=$(cat "$1" 2>/dev/null); rm -f -- "$1"; [ -n "$pts" ] && { pkill -TERM -t "${pts#/dev/}" 2>/dev/null; pkill -HUP -t "${pts#/dev/}" 2>/dev/null; } || true`,
-		"nook", "/tmp/nook-tty-"+ttyID,
+		"rm", "-f", "--", "/tmp/nook-tty-"+ttyID,
 	).Run()
+}
+
+func wrapInTmux(session string, reset bool, dir string, command []string) []string {
+	resetArg := "0"
+	if reset {
+		resetArg = "1"
+	}
+	script := `printf 'set -g status off\nset -g mouse on\nset -g history-limit 50000\nsource-file -q ~/.tmux.conf\n' > /tmp/nook-tmux.conf; ` +
+		`if [ "$1" = "1" ]; then tmux -L "$2" kill-session -t "$2" 2>/dev/null || true; fi; ` +
+		`sess="$2"; workdir="$3"; shift 3; exec tmux -u -f /tmp/nook-tmux.conf -L "$sess" new-session -A -s "$sess" -c "$workdir" -- "$@"`
+	return append([]string{"sh", "-c", script, "nook-tmux", resetArg, session, dir}, command...)
 }
 
 func (ContainerRunner) Run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -710,7 +720,15 @@ func (a *App) RunCLI(argv []string) (result error) {
 					return err
 				}
 			}
+			reset := false
+			if len(args) > 0 && args[0] == "--reset" {
+				reset = true
+				args = args[1:]
+			}
 			command = append([]string{"bash"}, args...)
+			if len(args) == 0 && a.IsTTY != nil && a.IsTTY() {
+				command = wrapInTmux("nook-shell", reset, dir, command)
+			}
 		case "run", "admin":
 			if cmd == "admin" {
 				unlock, err := a.lockState()
@@ -732,20 +750,36 @@ func (a *App) RunCLI(argv []string) (result error) {
 			}
 			groupID = codexAuthGID
 			command = []string{cmd}
-			if len(args) > 0 && args[0] == "--vm-network" {
-				command = append(command, "-c", "sandbox_workspace_write.network_access=true")
-				args = args[1:]
+			reset := false
+			for len(args) > 0 {
+				if args[0] == "--reset" {
+					reset = true
+					args = args[1:]
+				} else if args[0] == "--vm-network" {
+					command = append(command, "-c", "sandbox_workspace_write.network_access=true")
+					args = args[1:]
+				} else {
+					break
+				}
 			}
 			command = append(command, args...)
+			if len(args) == 0 && a.IsTTY != nil && a.IsTTY() {
+				command = wrapInTmux("nook-codex", reset, dir, command)
+			}
 		case "agy":
 			if err := a.SyncAgentCredentials(); err != nil {
 				return err
 			}
-			if len(args) == 0 && a.IsTTY != nil && a.IsTTY() {
-				_, _ = a.Execute([]string{"sh", "-c", `pkill -TERM -x agy 2>/dev/null && sleep 0.2; pkill -KILL -x agy 2>/dev/null || true`}, defaultDir, false, true)
-			}
 			groupID = agyAuthGID
+			reset := false
+			if len(args) > 0 && args[0] == "--reset" {
+				reset = true
+				args = args[1:]
+			}
 			command = append([]string{cmd}, args...)
+			if len(args) == 0 && a.IsTTY != nil && a.IsTTY() {
+				command = wrapInTmux("nook-agy", reset, dir, command)
+			}
 		default:
 			command = append([]string{cmd}, args...)
 		}

@@ -12,10 +12,11 @@ nook create                # creates a new VM; refuses to overwrite one
 nook shell
 nook --dir /home/node/repos/my-project codex
 nook --dir /home/node/repos/my-project agy
+nook agy --reset           # kills and recreates the persistent tmux session
 nook stop
 ```
 
-Clone repositories inside `~/repos`. `nook build` never replaces an existing VM or updates its installed tools. `nook admin COMMAND` explicitly runs as guest root and can change the VM's security settings. Guest root is outside the firewall threat boundary.
+Clone repositories inside `~/repos`. Interactive `nook shell`, `nook codex`, and `nook agy` sessions automatically attach to persistent `tmux` sessions (`nook-shell`, `nook-codex`, `nook-agy`) so closing a window detaches instead of spawning duplicate sessions; pass `--reset` (or click `↻` in `Nook.app`) to start a fresh session. `nook build` never replaces an existing VM or updates its installed tools. `nook admin COMMAND` explicitly runs as guest root and can change the VM's security settings. Guest root is outside the firewall threat boundary.
 
 ## Network modes
 
