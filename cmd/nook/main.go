@@ -361,7 +361,7 @@ func (a *App) BuildExecArgsWithOptions(command []string, directory string, root 
 		args = append(args, "setpriv", "--no-new-privs")
 	}
 	if isTTY {
-		args = append(args, "sh", "-c", `if [ -t 0 ]; then if [ -n "$NOOK_TTY" ]; then tty > "/tmp/nook-tty-$NOOK_TTY" 2>/dev/null || true; fi; if [ -n "$LINES" ] && [ -n "$COLUMNS" ]; then stty rows "$LINES" cols "$COLUMNS" 2>/dev/null || true; fi; stty iutf8 hupcl 2>/dev/null || true; fi; unset LINES COLUMNS NOOK_TTY; exec "$@"`, "nook-runner")
+		args = append(args, "sh", "-c", `if [ -t 0 ]; then if [ -n "$NOOK_TTY" ]; then tty > "/tmp/nook-tty-$NOOK_TTY" 2>/dev/null || true; fi; if [ -n "$LINES" ] && [ -n "$COLUMNS" ]; then stty rows "$LINES" cols "$COLUMNS" 2>/dev/null || true; fi; stty iutf8 hupcl 2>/dev/null || true; fi; infocmp "$TERM" >/dev/null 2>&1 || export TERM=xterm-256color; unset LINES COLUMNS NOOK_TTY; exec "$@"`, "nook-runner")
 	}
 	args = append(args, command...)
 	return args
