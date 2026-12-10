@@ -67,6 +67,8 @@ final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate 
         terminalView.processDelegate = self
         terminalView.font = resolveFont(family: nil, size: currentFontSize)
         terminalView.optionAsMetaKey = true
+        terminalView.linkHighlightMode = .hover
+        terminalView.resolvesLinksAgainstShellDirectory = false
         applyTheme(.neutralDark)
 
         addSubview(terminalView)

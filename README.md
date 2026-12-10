@@ -9,13 +9,12 @@ A persistent Linux development VM for coding agents on Apple Silicon. Repositori
 Requires macOS 26+, Apple container, Go 1.26+, and Swift 6 (Command Line Tools) to build.
 
 ```sh
-./macos/build_app.sh
-open dist/Nook.app
-# CLI: bin/nook, or Nook.app/Contents/MacOS/nook
-bin/nook build
-bin/nook create
+./macos/build_app.sh --cli-only
+bin/nook setup
 bin/nook shell
 ```
+
+For the macOS app, run `./macos/build_app.sh` and open `dist/Nook.app`.
 
 The app bundle includes its CLI and image build resources. You can move it to Applications. The Apple container runtime remains a separately installed prerequisite. The local build is ad-hoc signed, not notarized for public distribution.
 

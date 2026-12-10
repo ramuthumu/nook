@@ -455,6 +455,18 @@ func (a *App) Summary() StatusSummary {
 	return summary
 }
 
+func (a *App) buildImage(args []string) error {
+	for _, arg := range args {
+		switch strings.SplitN(arg, "=", 2)[0] {
+		case "--arch", "--os", "--platform":
+			return errors.New("nook build targets linux/arm64 automatically")
+		}
+	}
+	buildArgs := append([]string{"build", "--platform", "linux/arm64", "--cpus", "4", "--memory", "4G", "--tag", imageName}, args...)
+	buildArgs = append(buildArgs, a.RootDir)
+	return a.Runner.Run(buildArgs, a.Stdin, a.Stdout, a.Stderr)
+}
+
 func (a *App) RunCLI(argv []string) (result error) {
 	dir := defaultDir
 	rest := argv
@@ -470,18 +482,18 @@ func (a *App) RunCLI(argv []string) (result error) {
 			dir = strings.TrimPrefix(rest[0], "--dir=")
 			rest = rest[1:]
 		case rest[0] == "-h" || rest[0] == "--help":
-			fmt.Fprintln(a.Stdout, "Usage: nook [--dir PATH] {build,create,start,shell,codex,agy,pi,login,service,doctor,run,admin,network,update,status,stop,import,export} ...")
+			fmt.Fprintln(a.Stdout, "Usage: nook [--dir PATH] {setup,build,create,start,shell,codex,agy,pi,login,service,doctor,run,admin,network,update,status,stop,import,export} ...")
 			return nil
 		default:
 			return fmt.Errorf("unknown flag: %s", rest[0])
 		}
 	}
 	if len(rest) == 0 {
-		return errors.New("Usage: nook [--dir PATH] {build,create,start,shell,codex,agy,pi,login,service,doctor,run,admin,network,update,status,stop,import,export} ...")
+		return errors.New("Usage: nook [--dir PATH] {setup,build,create,start,shell,codex,agy,pi,login,service,doctor,run,admin,network,update,status,stop,import,export} ...")
 	}
 	cmd := rest[0]
 	args := rest[1:]
-	validCmds := []string{"build", "create", "start", "app", "shell", "codex", "agy", "pi", "login", "secret", "run", "admin", "network", "update", "status", "stop", "import", "export", "service", "gateway", "doctor"}
+	validCmds := []string{"setup", "build", "create", "start", "app", "shell", "codex", "agy", "pi", "login", "secret", "run", "admin", "network", "update", "status", "stop", "import", "export", "service", "gateway", "doctor"}
 	if !slices.Contains(validCmds, cmd) {
 		return fmt.Errorf("unknown command: %s", cmd)
 	}
@@ -519,22 +531,34 @@ func (a *App) RunCLI(argv []string) (result error) {
 		return openCmd.Start()
 
 	case "build":
-		for _, arg := range args {
-			switch strings.SplitN(arg, "=", 2)[0] {
-			case "--arch", "--os", "--platform":
-				return errors.New("nook build targets linux/arm64 automatically")
-			}
-		}
-		buildArgs := append([]string{"build", "--platform", "linux/arm64", "--cpus", "4", "--memory", "4G", "--tag", imageName}, args...)
-		buildArgs = append(buildArgs, a.RootDir)
-		return a.Runner.Run(buildArgs, a.Stdin, a.Stdout, a.Stderr)
+		return a.buildImage(args)
 
-	case "create":
+	case "setup", "create":
 		if len(args) > 0 {
-			return errors.New("Usage: nook create (4 CPUs, 6 GB RAM, LAN-only networking)")
+			return fmt.Errorf("Usage: nook %s (4 CPUs, 6 GB RAM, LAN-only networking)", cmd)
 		}
+		unlock, err := a.lockState()
+		if err != nil {
+			return err
+		}
+		defer unlock()
 		if _, err := a.Runner.Output([]string{"inspect", containerName}); err == nil {
+			if cmd == "setup" {
+				if err := a.Ensure(); err != nil {
+					return err
+				}
+				fmt.Fprintln(a.Stdout, "Nook is ready. Use `nook shell` to open it.")
+				return nil
+			}
 			return errors.New("Nook already exists; use `nook shell`. It will not be replaced.")
+		}
+		if cmd == "setup" {
+			if _, err := a.Runner.Output([]string{"image", "inspect", imageName}); err != nil {
+				fmt.Fprintln(a.Stdout, "Building the Nook ARM64 image. This can take a few minutes.")
+				if err := a.buildImage(nil); err != nil {
+					return fmt.Errorf("build Nook image: %w", err)
+				}
+			}
 		}
 		runArgs := []string{
 			"run", "--detach", "--name", containerName, "--platform", "linux/arm64", "--cpus", "4", "--memory", "6G",

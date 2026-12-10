@@ -4,8 +4,17 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP_DIR="$ROOT/dist/Nook.app"
 
+case "$#:${1:-}" in
+    0:|1:--cli-only) ;;
+    *) echo "Usage: $0 [--cli-only]" >&2; exit 2 ;;
+esac
+
 cd "$ROOT"
 go build -o "$ROOT/bin/nook" ./cmd/nook
+if [ "${1:-}" = "--cli-only" ]; then
+    echo "Built $ROOT/bin/nook"
+    exit 0
+fi
 
 cd "$ROOT/macos/NookApp"
 swift build -c release
