@@ -15,7 +15,7 @@ mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 cp "$ROOT/macos/NookApp/.build/release/NookApp" "$APP_DIR/Contents/MacOS/NookApp"
 
 cp "$ROOT/bin/nook" "$APP_DIR/Contents/MacOS/nook"
-cp "$ROOT/Dockerfile" "$ROOT/entrypoint.sh" "$APP_DIR/Contents/Resources/"
+cp "$ROOT/Dockerfile" "$ROOT/.dockerignore" "$ROOT/entrypoint.sh" "$APP_DIR/Contents/Resources/"
 cp -R "$ROOT/vm" "$APP_DIR/Contents/Resources/vm"
 
 ICON_PLIST=""

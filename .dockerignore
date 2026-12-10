@@ -1,3 +1,7 @@
 *
 !Dockerfile
 !entrypoint.sh
+!vm/
+vm/*
+!vm/boot.sh
+!vm/nook-runner

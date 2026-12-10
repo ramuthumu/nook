@@ -525,13 +525,8 @@ func (a *App) RunCLI(argv []string) (result error) {
 				return errors.New("nook build targets linux/arm64 automatically")
 			}
 		}
-		baseArgs := append([]string{"build", "--platform", "linux/arm64", "--tag", "nook-base:local"}, args...)
-		baseArgs = append(baseArgs, a.RootDir)
-		if err := a.Runner.Run(baseArgs, a.Stdin, a.Stdout, a.Stderr); err != nil {
-			return err
-		}
 		buildArgs := append([]string{"build", "--platform", "linux/arm64", "--cpus", "4", "--memory", "4G", "--tag", imageName}, args...)
-		buildArgs = append(buildArgs, filepath.Join(a.RootDir, "vm"))
+		buildArgs = append(buildArgs, a.RootDir)
 		return a.Runner.Run(buildArgs, a.Stdin, a.Stdout, a.Stderr)
 
 	case "create":
