@@ -165,6 +165,26 @@ final class NookTerminalContainerView: NSView, LocalProcessTerminalViewDelegate 
         terminalView.font = resolveFont(family: appliedTheme?.fontFamily, size: size)
     }
 
+    @objc func openSelectedWebLink(_ sender: Any?) {
+        guard let selection = terminalView.getSelection() else {
+            NSSound.beep()
+            return
+        }
+        // Terminal applications can emit hard line breaks when drawing a URL.
+        let text = selection.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .joined()
+        guard text.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              let url = URL(string: text),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              let host = url.host, !host.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        NSWorkspace.shared.open(url)
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard isTabSelected, !isHidden else {
             return super.performKeyEquivalent(with: event)

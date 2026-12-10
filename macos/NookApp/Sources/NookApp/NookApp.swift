@@ -354,6 +354,12 @@ struct NookDesktopApp: App {
                     .keyboardShortcut("0", modifiers: .command)
             }
             CommandMenu("Terminal") {
+                Button("Open Selected Link") {
+                    NSApp.sendAction(
+                        #selector(NookTerminalContainerView.openSelectedWebLink(_:)), to: nil, from: nil
+                    )
+                }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
                 Toggle("Send Mouse Events to Terminal Apps", isOn: $terminalMouseReporting)
                     .help("Turn off to drag and select text. Hold Shift while dragging to select with mouse reporting enabled.")
             }
