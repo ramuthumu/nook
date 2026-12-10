@@ -7,7 +7,7 @@ Nook keeps a persistent Linux ARM64 development environment in the Apple contain
 Build with `./macos/build_app.sh`. Use `bin/nook` from the checkout, or `Nook.app/Contents/MacOS/nook` from the app bundle.
 
 ```sh
-nook build                 # builds both required images
+nook build                 # builds the ARM64 VM image
 nook create                # creates a new VM; refuses to overwrite one
 nook shell
 nook --dir /home/node/repos/my-project codex
