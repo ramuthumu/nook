@@ -1,4 +1,4 @@
-FROM node:22-bookworm-slim
+FROM --platform=linux/arm64 node:22-bookworm-slim
 
 ARG CODEX_VERSION=0.167.0
 RUN apt-get update \

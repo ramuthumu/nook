@@ -519,12 +519,18 @@ func (a *App) RunCLI(argv []string) (result error) {
 		return openCmd.Start()
 
 	case "build":
-		baseArgs := append([]string{"build", "--arch", "arm64", "--tag", "nook-base:local"}, args...)
+		for _, arg := range args {
+			switch strings.SplitN(arg, "=", 2)[0] {
+			case "--arch", "--os", "--platform":
+				return errors.New("nook build targets linux/arm64 automatically")
+			}
+		}
+		baseArgs := append([]string{"build", "--platform", "linux/arm64", "--tag", "nook-base:local"}, args...)
 		baseArgs = append(baseArgs, a.RootDir)
 		if err := a.Runner.Run(baseArgs, a.Stdin, a.Stdout, a.Stderr); err != nil {
 			return err
 		}
-		buildArgs := append([]string{"build", "--arch", "arm64", "--cpus", "4", "--memory", "4G", "--tag", imageName}, args...)
+		buildArgs := append([]string{"build", "--platform", "linux/arm64", "--cpus", "4", "--memory", "4G", "--tag", imageName}, args...)
 		buildArgs = append(buildArgs, filepath.Join(a.RootDir, "vm"))
 		return a.Runner.Run(buildArgs, a.Stdin, a.Stdout, a.Stderr)
 
@@ -536,7 +542,7 @@ func (a *App) RunCLI(argv []string) (result error) {
 			return errors.New("Nook already exists; use `nook shell`. It will not be replaced.")
 		}
 		runArgs := []string{
-			"run", "--detach", "--name", containerName, "--arch", "arm64", "--cpus", "4", "--memory", "6G",
+			"run", "--detach", "--name", containerName, "--platform", "linux/arm64", "--cpus", "4", "--memory", "6G",
 			"--label", "dev.nook.managed=true", "--cap-add", "NET_ADMIN", "--env", "AGENT_VM_LAN=lan-only", imageName,
 		}
 		if err := a.Runner.Run(runArgs, a.Stdin, a.Stdout, a.Stderr); err != nil {
